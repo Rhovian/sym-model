@@ -12,6 +12,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 .coverage
 .cache/
 *.egg-info/
@@ -40,3 +41,7 @@ wandb/
 *.pth
 *.onnx
 *.onnx.data
+
+# Only these hand-written contract examples belong in Git.
+!/examples/notes.jsonl
+!/examples/predictions.jsonl
