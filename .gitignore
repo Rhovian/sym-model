@@ -1,0 +1,42 @@
+# Machine-local configuration and operator notes
+.env
+.env.*
+!.env.example
+.local/
+.niles/
+.DS_Store
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+.cache/
+*.egg-info/
+build/
+dist/
+
+# Generated data, training runs and release artifacts
+data/
+datasets/
+sealed/
+artifacts/
+checkpoints/
+models/
+outputs/
+runs/
+logs/
+wandb/
+*.log
+*.jsonl
+*.jsonl.gz
+*.parquet
+*.arrow
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+*.onnx.data

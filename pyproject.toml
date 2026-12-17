@@ -1,0 +1,25 @@
+[project]
+name = "sym-model"
+version = "0.1.0"
+description = "CPU training and evaluation workspace for Sym's note extractor"
+requires-python = "==3.12.16"
+dependencies = []
+
+[project.optional-dependencies]
+ml = [
+    "gliner2[train]==2.2.0",
+    "numpy>=1.26,<3",
+    "onnx==1.23.2",
+    "onnxruntime==1.28.0",
+    "onnxscript>=0.5,<1",
+    "torch==2.16.0",
+    "transformers==5.27.1",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
