@@ -1,0 +1,3 @@
+{"id":"a","category":"mixed","text":"Tea, no toast.","spans":[{"kind":"drink","start":0,"end":3,"had":true},{"kind":"food","start":8,"end":13,"had":false}]}
+{"id":"b","category":"empty","text":"Skipped lunch.","spans":[{"kind":"food","start":8,"end":13,"had":false}]}
+{"id":"c","category":"single","text":"🍚 Ate rice.","spans":[{"kind":"food","start":6,"end":10,"had":true}]}

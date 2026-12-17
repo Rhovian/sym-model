@@ -1,0 +1,83 @@
+import json
+import unittest
+
+from sym_model.records import RecordError, Span, read_notes, read_predictions
+
+
+def note(text: str, *spans: object) -> bytes:
+    return json.dumps({"id": "n", "category": "mixed", "text": text, "spans": spans}).encode()
+
+
+TEA = {"kind": "drink", "start": 0, "end": 3, "had": True}
+
+
+class NotesTest(unittest.TestCase):
+    def test_unicode_offsets_and_repeated_mentions(self) -> None:
+        data = note(
+            "🌱 Tea, no Tea.", dict(TEA, start=2, end=5), dict(TEA, start=10, end=13, had=False)
+        )
+        record = read_notes(data)["n"]
+        self.assertEqual(record.mentions, {Span("drink", 2, 5): True, Span("drink", 10, 13): False})
+        for mention in record.mentions:
+            self.assertEqual(record.text[mention.start : mention.end], "Tea")
+
+    def test_preserve_combining_marks(self) -> None:
+        text = "Cafe\u0301"
+        with self.assertRaises(RecordError):
+            read_notes(note(text, dict(TEA, end=4)))
+        self.assertEqual(read_notes(note(text, dict(TEA, end=5)))["n"].text, text)
+
+    def test_text_limits_and_jsonl(self) -> None:
+        valid = note("a" * 4000)
+        self.assertIn("n", read_notes(valid))
+        for data in (
+            b"",
+            b"\xff",
+            b"{}",
+            b'{"id":"first","id":"second","category":"empty","text":"Hi","spans":[]}',
+            note(" "),
+            note("a" * 4001),
+            note("\ud800"),
+            valid + b"\n" + valid,
+            valid + b"\n\n",
+        ):
+            with self.subTest(length=len(data)), self.assertRaises(RecordError):
+                read_notes(data)
+
+    def test_invalid_annotations_do_not_disclose_text(self) -> None:
+        variants = [
+            None,
+            TEA | {"kind": "object"},
+            TEA | {"had": 1},
+            TEA | {"end": True},
+            TEA | {"start": -1},
+            TEA | {"end": 100},
+            TEA | {"end": 0},
+            TEA | {"end": 2},
+            TEA | {"end": 4},
+            TEA | {"score": 1},
+        ]
+        for span in variants:
+            with self.subTest(span=span), self.assertRaises(RecordError) as error:
+                read_notes(note("Tea PRIVATE", span))
+            self.assertNotIn("PRIVATE", str(error.exception))
+            self.assertIn("line 1, spans[0]", str(error.exception))
+        with self.assertRaises(RecordError):
+            read_notes(note("Tea", TEA, TEA | {"had": False}))
+
+    def test_invalid_predictions_are_dropped(self) -> None:
+        valid = TEA | {"score": 0.8}
+        unsafe = [valid | {"score": value} for value in (-1, 1.01, True, float("nan"), "1")]
+        unsafe += [valid | {"had": 1}, valid | {"kind": []}, valid | {"end": 4}]
+        data = json.dumps({"id": "n", "spans": [valid, *unsafe]}).encode()
+        preds, dropped = read_predictions(data, read_notes(note("Tea", TEA)))
+        self.assertEqual(dropped, len(unsafe))
+        self.assertEqual(len(preds["n"]), 1)
+
+    def test_explicit_abstention_required(self) -> None:
+        notes = read_notes(
+            note("Tea", TEA) + b"\n" + b'{"id":"b","category":"empty","text":"Hi","spans":[]}'
+        )
+        for data in (b'{"id":"n","spans":[]}', b'{"id":"extra","spans":[]}'):
+            with self.assertRaises(RecordError):
+                read_predictions(data, notes)

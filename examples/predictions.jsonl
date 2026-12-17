@@ -1,0 +1,3 @@
+{"id":"a","spans":[{"kind":"drink","start":0,"end":3,"had":true,"score":0.95},{"kind":"food","start":8,"end":13,"had":false,"score":0.99}]}
+{"id":"b","spans":[{"kind":"food","start":8,"end":13,"had":true,"score":0.55}]}
+{"id":"c","spans":[{"kind":"food","start":6,"end":10,"had":true,"score":0.7}]}
