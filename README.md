@@ -1,52 +1,71 @@
 # Sym model
 
-Sym proposes items for a person to review from their own note. The extractor
-must preserve the writer's words and distinguish an item they actually had
-from one they merely mentioned. This repository contains the environment for
-comparing two GLiNER2 span models and three token classifiers on CPU.
+[![Checks](https://github.com/Rhovian/sym-model/actions/workflows/check.yml/badge.svg)](https://github.com/Rhovian/sym-model/actions/workflows/check.yml)
+[Research protocol](docs/protocol.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
-**Status** — Environment and model revisions pinned. Data tooling comes next.
-There are no training runs, evaluation results or released weights here yet.
+> Tea, no toast.
 
-## Get started
+Sym should offer **Tea** as a drink and leave toast out. The hard part is
+deciding what happened to the writer when a note also contains plans, skipped
+meals, someone else's symptoms or instructions addressed to the model.
 
-Use [uv](https://docs.astral.sh/uv/) from the repo root. CI uses uv 0.13.17.
-The lightweight checks need only the pinned Python interpreter.
+We're comparing five models for an offline extractor. Each draft points to
+the writer's own words. We measure how often the extractor adds a wrong item
+and how much it misses, especially in long notes. A person reviews the drafts.
+
+**Current stage** · The validator and development scorer run locally. CI trains
+a miniature classifier and checks its ONNX output. Candidate training and
+device benchmarks are ahead. No trained Sym weights have been released.
+
+## Try the scorer
+
+From the checkout, run these commands with [uv](https://docs.astral.sh/uv/).
+The project pins Python 3.14.11. The example uses three invented notes and
+handwritten predictions. It needs no ML packages or model downloads.
 
 ```sh
-uv run --locked python -m unittest discover -s tests -v
+uv run --locked python -m sym_model validate examples/notes.jsonl
+uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predictions.jsonl --candidate fixture --threshold 0.70
 ```
 
-For the training environment and a CPU smoke test, run
+Change the threshold to see how the same [predictions](examples/predictions.jsonl)
+score against the [notes](examples/notes.jsonl).
+
+| Threshold | Items found | Notes with a wrong draft | What changed |
+| --- | ---: | ---: | --- |
+| 0.55 | 2 of 2 | 1 of 3 | A skipped lunch becomes a draft |
+| 0.70 | 2 of 2 | 0 of 3 | Lunch drops out and rice stays |
+| 0.71 | 1 of 2 | 0 of 3 | The scorer also loses rice |
+
+These are fixture expectations. No candidate has been scored here.
+
+## What we're comparing
+
+| Candidate | Method | Token window | Question |
+| --- | --- | ---: | --- |
+| GLiNER2 multi | Span extraction | 512 | How well does the reference handle unfamiliar items? |
+| GLiNER2 base | Span extraction | 512 | What does a smaller vocabulary cost in recall? |
+| ModernBERT base | Token classification | 8,192 | Does reading a whole ramble prevent missed items? |
+| Ettin 150M | Token classification | 8,192 | How does a second long-context encoder compare? |
+| DeBERTa v3 base | Token classification | 512 | How well does a short-window tagger handle context? |
+
+[Model revisions](models.lock.toml) pin the inputs to the comparison.
+[Architecture](docs/architecture.md) covers how annotations, predictions,
+evaluation and export fit together.
+
+## Exercise the ML stack
 
 ```sh
-uv sync --locked --extra ml
 uv run --locked --extra ml python -m sym_model.smoke
 ```
 
-The first sync downloads packages. The smoke test runs offline, imports the
-trainer and both token classifier architectures, checks repeatable random
-samples and compares a tiny PyTorch layer with its ONNX Runtime output.
-It downloads no candidate weights and reads no notes.
+The first run installs CPU dependencies. The check uses random weights,
+one training step and an in-memory ONNX export. It needs no note corpus or
+Hub credentials. See [the checks](CONTRIBUTING.md#local-checks) for the full suite.
 
-## Reproduce an experiment
+## Work with us
 
-- [`.python-version`](.python-version) selects Python. [`uv.lock`](uv.lock)
-  pins the package graph, including the CPU runtime used to check exports.
-- [`models.lock.toml`](models.lock.toml) records the five Hugging Face
-  revisions, token windows, reference and seed. Use the same revision for
-  both weights and tokenizer. Keep the reference in the comparison.
-- Call `sym_model.seed_training()` before model initialization and sampling.
-  Pass `sym_model.SEED` to trainer settings and independently created random
-  generators. Record hardware and software versions with results. Seeds alone
-  cannot guarantee identical results across machines.
-
-## Data boundaries
-
-Use invented notes only, including examples, logs and reports. Keep local
-training and development data under `data/` and generated files under
-`artifacts/`. Keep sealed tests outside the repo and inaccessible to training.
-Git ignore rules alone cannot enforce this separation.
-
-The intended release boundary is a checked ONNX model, tokenizer, labels,
-manifest and model card. Application integration lives separately.
+Start with [cross-split duplicate detection](https://github.com/Rhovian/sym-model/issues/1)
+or choose an independent task on the [roadmap](ROADMAP.md).
+Use invented notes only. Keep real health information out of issues, tests,
+logs and reports. Keep held-out data outside this checkout.
