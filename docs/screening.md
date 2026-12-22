@@ -107,9 +107,10 @@ project as a claim to verify against the checkpoint that will be shipped.
 
 ### Confirming the GLiNER2 512
 
-#3 reported `configured_positions: null` for both GLiNER2 repositories and asked
-#21 to confirm it. **512 is available from the pinned repositories themselves**,
-by two routes:
+#3 first reported `configured_positions: null` for both GLiNER2 repositories and
+asked #21 to confirm it, then reported 512 after reading the bundled encoder
+config. **512 is available from the pinned repositories themselves**, by two
+routes:
 
 - **Bundled, and the one to prefer.** Both pinned repositories also ship
   `encoder_config/config.json`, which *does* declare
@@ -125,10 +126,11 @@ by two routes:
 Only the *top-level* `config.json` of each repository lacks a position field,
 which is what `AutoConfig` reads and rejects.
 
-**Recommendation to #3, stated once:** keep reading
-`encoder_config/config.json` for the GLiNER2 pair and keep reporting **512**
-with that file as the source. Do not fall back to `null`, which would discard a
-fact checkable offline from pinned assets. No `CONFIGS` edit is needed.
+**Recommendation to #3, stated once:** read `encoder_config/config.json` for the
+GLiNER2 pair and report **512** with that file as the source. Do not fall back
+to `null`, which would discard a fact checkable offline from pinned assets.
+Whether that matches #3's reader as written cannot be checked from here — that
+code is unmerged at `5668ddb`.
 
 Either way the value is **inherited, not independently trained**: the lock's 512
 is correct, but it is only as stable as the bundled encoder config, because
