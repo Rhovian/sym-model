@@ -3,33 +3,50 @@
 [![Checks](https://github.com/Rhovian/sym-model/actions/workflows/check.yml/badge.svg)](https://github.com/Rhovian/sym-model/actions/workflows/check.yml)
 [Research protocol](docs/protocol.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
+**How small can a language model get while reliably extracting health events
+from personal notes, entirely offline on a phone?**
+
 > Tea, no toast.
 
-Sym should offer **Tea** as a drink and leave toast out. The hard part is
-deciding what happened to the writer when a note also contains plans, skipped
-meals, someone else's symptoms or instructions addressed to the model.
+Sym should suggest **tea** and leave toast out. The writer can check each
+suggestion against their own words. A missed drink takes a moment to add.
+An invented breakfast can slip into the record.
 
-We're comparing five models for an offline extractor. Each draft points to
-the writer's own words. We measure how often the extractor adds a wrong item
-and how much it misses, especially in long notes. A person reviews the drafts.
+## Why test on a CPU?
 
-**Current stage** · The validator and development scorer run locally. CI trains
-a miniature classifier and checks its ONNX output. Candidate training and
-device benchmarks are ahead. No trained Sym weights have been released.
+We want Sym to suggest entries without sending private notes to a server.
+We start with the phone's CPU so we can compare models without relying on
+a particular graphics chip or AI accelerator.
+
+Parameters are the numbers a model learns during training. In our
+[CPU experiment](docs/screening.md#edgecoder-31m--smaller-cpu-tagger),
+the model with fewer parameters needed over five times as much *extra*
+memory to process a long input. We tested on a Mac with random weights
+and roughly 8,000 tokens (pieces of text) per input.
+
+| Model | Parameters | Input tokens | Extra memory during processing |
+| --- | ---: | ---: | ---: |
+| EdgeCoder | 31 million | 8,192 | 6,975 MB |
+| Ettin | 150 million | 7,999 | 1,328 MB |
+
+Our [Android benchmark plan](https://github.com/Rhovian/sym-model/issues/25)
+covers download size, peak memory, and how long people wait for suggestions
+on short and long notes. Candidate training and phone tests are still ahead.
 
 ## Try the scorer
 
-From the checkout, run these commands with [uv](https://docs.astral.sh/uv/).
-The project pins Python 3.14.11. The example uses three invented notes and
-handwritten predictions. It needs no ML packages or model downloads.
+Try three invented notes and handwritten predictions with
+[uv](https://docs.astral.sh/uv/) and Python 3.14.11. No model download required.
 
 ```sh
 uv run --locked python -m sym_model validate examples/notes.jsonl
-uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predictions.jsonl --candidate fixture --threshold 0.70
+uv run --locked python -m sym_model evaluate \
+  examples/notes.jsonl examples/predictions.jsonl \
+  --candidate fixture --threshold 0.70
 ```
 
-Change the threshold to see how the same [predictions](examples/predictions.jsonl)
-score against the [notes](examples/notes.jsonl).
+Raise the minimum score for a suggestion. First a mistake disappears.
+Then a real item disappears too.
 
 | Threshold | Items found | Notes with a wrong draft | What changed |
 | --- | ---: | ---: | --- |
@@ -37,44 +54,39 @@ score against the [notes](examples/notes.jsonl).
 | 0.70 | 2 of 2 | 0 of 3 | Lunch drops out and rice stays |
 | 0.71 | 1 of 2 | 0 of 3 | The scorer also loses rice |
 
-These are fixture expectations. No candidate has been scored here.
-
-Wrong items are split by reason. An overlap with a negated mention is not
-proof of a false event, so it leaves the run's `gate` `blocked` for review.
-A proven false event reports `pending_ruling`; there is no pass value.
-Per-note errors stay in a private queue that `--review PATH` writes outside
-the checkout; published reports carry aggregate counts only.
+The [scorer](docs/protocol.md#metrics) flags ambiguous errors for review.
+It can't declare a model ready. Use `--review PATH` outside the checkout
+for private per-note errors. Publish aggregate counts only.
 
 ## What we're comparing
 
-| Candidate | Method | Token window | Question |
-| --- | --- | ---: | --- |
-| GLiNER2 multi | Span extraction | 512 | How well does the reference handle unfamiliar items? |
-| GLiNER2 base | Span extraction | 512 | What does a smaller vocabulary cost in recall? |
-| ModernBERT base | Token classification | 8,192 | Does reading a whole ramble prevent missed items? |
-| Ettin 150M | Token classification | 7,999 effective (8,192 in lock) | How does a second long-context encoder compare? |
-| DeBERTa v3 base | Token classification | 512 | How well does a short-window tagger handle context? |
+Span models suggest whole phrases. Token classifiers label individual
+pieces of text. The window limits how much each model can read at once.
 
-[Model revisions](models.lock.toml) pin the inputs to the comparison.
-[Architecture](docs/architecture.md) covers how annotations, predictions,
-evaluation and export fit together. [The tokenizer and window
-contract](docs/tokenization.md) covers offsets, token budgets and long notes.
+| Candidate | Method | Tokens | Question |
+| --- | --- | ---: | --- |
+| GLiNER2 multi | Span | 512 | Can the reference find unfamiliar items? |
+| GLiNER2 base | Span | 512 | Does a smaller vocabulary lose items? |
+| ModernBERT base | Token | 8,192 | Does reading a whole note help? |
+| Ettin 150M | Token | 7,999 | How does it compare with ModernBERT? |
+| DeBERTa v3 base | Token | 512 | What gets lost between windows? |
+
+Ettin's [configured limit](docs/tokenization.md#token-budget) is lower than
+the 8,192 in the [model lock](models.lock.toml).
+See the [architecture](docs/architecture.md) for the full comparison.
 
 ## Check the tokenizers
 
-Preparation is the only step that reaches the network, and it caches tokenizer
-and configuration assets only. No weights are downloaded.
+Preparation downloads tokenizer and configuration files only.
 
 ```sh
 uv run --locked --extra ml python -m sym_model prepare
 uv run --locked --extra ml python -m sym_model tokenizers
 ```
 
-The check then runs offline and reports, per pinned revision, the token budget
-left after special and schema tokens, the windows a note needs, whether any
-window exceeds its budget and whether every fixture mention maps back to the
-same substring. The default test suite runs neither command; the matching test
-is opt-in behind `SYM_TOKENIZER_CHECK=1`.
+The offline check reports how much text fits, counts windows over budget,
+and verifies that each example maps back to the original words.
+Set `SYM_TOKENIZER_CHECK=1` to include it in the test suite.
 
 ## Exercise the ML stack
 
@@ -82,13 +94,12 @@ is opt-in behind `SYM_TOKENIZER_CHECK=1`.
 uv run --locked --extra ml python -m sym_model.smoke
 ```
 
-The first run installs CPU dependencies. The check uses random weights,
-one training step and an in-memory ONNX export. It needs no note corpus or
-Hub credentials. See [the checks](CONTRIBUTING.md#local-checks) for the full suite.
+This [smoke test](CONTRIBUTING.md#local-checks) runs one training step
+and exports a miniature classifier to ONNX using random initial weights.
 
 ## Work with us
 
 Start with [cross-split duplicate detection](https://github.com/Rhovian/sym-model/issues/1)
 or choose an independent task on the [roadmap](ROADMAP.md).
 Use invented notes only. Keep real health information out of issues, tests,
-logs and reports. Keep held-out data outside this checkout.
+logs, and reports. Keep held-out data outside this checkout.
