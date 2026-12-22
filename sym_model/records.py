@@ -1,5 +1,6 @@
 """Read invented notes and scored mentions in the original Unicode coordinates."""
 
+import hashlib
 import json
 import unicodedata
 from collections.abc import Iterator
@@ -11,6 +12,11 @@ MAX_CHARS = 4000
 
 class RecordError(ValueError):
     """Safe to display. Never interpolate input values into these errors."""
+
+
+def digest(data: bytes) -> str:
+    """Shared by every aggregate report so input hashes are comparable."""
+    return hashlib.sha256(data).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -101,8 +107,9 @@ def read_notes(data: bytes) -> dict[str, Note]:
                 span, had = _span(raw, text, scored=False)
             except RecordError as exc:
                 raise RecordError(f"line {line}, spans[{index}]: {exc}") from None
-            if span in mentions:
-                raise RecordError(f"line {line}, spans[{index}]: repeated mention")
+            # Repeated, nested, crossing and same-offset mentions are unrepresentable gold.
+            if any(span.start < other.end and other.start < span.end for other in mentions):
+                raise RecordError(f"line {line}, spans[{index}]: overlapping mention")
             mentions[span] = had
         notes[key] = Note(category, text, mentions)
     return notes
