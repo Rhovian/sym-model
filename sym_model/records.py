@@ -1,6 +1,5 @@
 """Read invented notes and scored mentions in the original Unicode coordinates."""
 
-import hashlib
 import json
 import unicodedata
 from collections.abc import Iterator
@@ -12,11 +11,6 @@ MAX_CHARS = 4000
 
 class RecordError(ValueError):
     """Safe to display. Never interpolate input values into these errors."""
-
-
-def digest(data: bytes) -> str:
-    """Shared by every aggregate report so input hashes are comparable."""
-    return hashlib.sha256(data).hexdigest()
 
 
 @dataclass(frozen=True)

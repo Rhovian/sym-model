@@ -5,13 +5,14 @@ agreement never depends on the shared command line entry point.
 """
 
 import argparse
+import hashlib
 import json
 import platform
 from datetime import UTC, datetime
 from pathlib import Path
 
 from .projections import POLICY_VERSION
-from .records import Note, RecordError, digest, read_notes
+from .records import Note, RecordError, read_notes
 
 type Counts = dict[str, int]
 FIELDS = (
@@ -29,10 +30,9 @@ def _offsets(note: Note) -> dict[tuple[int, int], tuple[str, bool]]:
     return {(span.start, span.end): (span.kind, had) for span, had in note.mentions.items()}
 
 
-def _unmatched(start: int, end: int, other: dict[tuple[int, int], tuple[str, bool]]) -> str:
+def _touching(start: int, end: int, other: dict[tuple[int, int], tuple[str, bool]]) -> bool:
     """Both passes report their own disputed edges, so the counts do not depend on order."""
-    touching = any(start < right and left < end for left, right in other)
-    return "boundary_conflicts" if touching else ""
+    return any(start < right and left < end for left, right in other)
 
 
 def agreement(first: dict[str, Note], second: dict[str, Note]) -> Counts:
@@ -48,7 +48,7 @@ def agreement(first: dict[str, Note], second: dict[str, Note]) -> Counts:
         for (start, end), (kind, had) in mine.items():
             other = theirs.get((start, end))
             if other is None:
-                counts[_unmatched(start, end, theirs) or "only_first"] += 1
+                counts["boundary_conflicts" if _touching(start, end, theirs) else "only_first"] += 1
             elif other[0] != kind:
                 counts["kind_conflicts"] += 1
             elif other[1] != had:
@@ -57,7 +57,7 @@ def agreement(first: dict[str, Note], second: dict[str, Note]) -> Counts:
                 counts["agreed"] += 1
         for start, end in theirs:
             if (start, end) not in mine:
-                counts[_unmatched(start, end, mine) or "only_second"] += 1
+                counts["boundary_conflicts" if _touching(start, end, mine) else "only_second"] += 1
     return counts
 
 
@@ -73,13 +73,14 @@ def main() -> None:
         parser.error(str(exc))
     except OSError:
         parser.error("could not read a calibration pass")
+    digests = (hashlib.sha256(raw).hexdigest() for raw in data)
     report = {
         "schema_version": 1,
         "created_at": datetime.now(UTC).isoformat(),
         "policy_version": POLICY_VERSION,
         "python": platform.python_version(),
         "platform": platform.system(),
-        "sha256": dict(zip(("first", "second"), (digest(raw) for raw in data), strict=True)),
+        "sha256": dict(zip(("first", "second"), digests, strict=True)),
         "counts": counts,
     }
     print(json.dumps(report, indent=2))

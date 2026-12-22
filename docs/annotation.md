@@ -34,8 +34,8 @@ plain reading; they behave differently in scoring.
 | Outcome | `had` | In the gold file | Scoring effect |
 | --- | --- | --- | --- |
 | **Present mention** | `true` | Labeled | Counts toward recall. A missing draft is a miss. |
-| **Absent mention** | `false` | Labeled | Never a target. A draft at these exact boundaries is a wrong item classed `false_event`, under any kind. |
-| **Ignored span** | — | Not labeled at all | A draft here is a wrong item classed `unresolved_unlabeled`, which no label can settle. |
+| **Absent mention** | `false` | Labeled | Never a target. A draft at these exact boundaries is a wrong item *and* is counted by `drafts_on_negative_mentions`, under any kind. |
+| **Ignored span** | — | Not labeled at all | A draft here is a wrong item with no diagnostic of its own. |
 
 Label an **absent mention** when the writer's own item did not reach them:
 it was skipped, declined, negated, retracted, or planned — whether the plan was
@@ -59,6 +59,11 @@ happen.
 The distinction is deliberate: absent mentions are the negatives the evaluation
 work needs, so inflating them with scenery would make that diagnostic
 meaningless. Keep the counts of each class in the calibration report.
+
+`drafts_on_negative_mentions` is the field the scorer emits today. Issue 16 is
+expected to replace it with per-reason counts (`false_events`, `wrong_kinds`,
+`unresolved_overlaps`, `unresolved_unlabeled`). Those names are **prospective**:
+they are not in this branch, and this guide follows whatever lands.
 
 ## Judgment calls
 
@@ -281,17 +286,17 @@ The asymmetry is the point: the same gold file feeds both families, and the
 span family's loss of absent mentions is visible rather than implicit. Predicting
 `Tea` and `pain [14,18)` on the second note finds the drink and adds one wrong
 item. Overlap with a labeled span alone does not prove a false event: `pain`
-lands inside `chest pain [8,18)` without matching it, so
-[the protocol](protocol.md#metrics) classes it `unresolved_overlap` and leaves
-it for this policy or private adjudication rather than calling it a
-`false_event`. Only an exact boundary match on an absent mention is a
-`false_event`. Final review must still account for every wrong item.
+lands inside `chest pain [8,18)` without matching it, so it is not an exact
+boundary match and [the protocol](protocol.md#metrics) does not count it as a
+draft on a negative mention. That diagnostic misses partial overlaps today, so
+final review must still account for every wrong item.
 
-This policy is what makes that classification well defined. Because gold is
-disjoint, at most one labeled mention can share a draft's exact boundaries, so
-the scorer never has to choose between a `false_event` and a `wrong_kind` for
-the same span. Contradictory same-offset gold would have made the reason
-depend on label order.
+Whatever classification issue 16 settles on, this policy is what makes it well
+defined. Because gold is disjoint, at most one labeled mention can share a
+draft's exact boundaries, so a scorer never has to decide between "the writer's
+own absent item" and "the right mention under the wrong kind" for one span.
+Contradictory same-offset gold would have made that reason depend on label
+order.
 
 ## Calibration and agreement
 
@@ -318,10 +323,16 @@ disagreement is measured rather than negotiated away.
 The report carries counts and input digests only: `agreed`, `kind_conflicts`,
 `occurrence_conflicts`, `boundary_conflicts`, `only_first` and `only_second`.
 A `boundary_conflict` is a span whose edges the other pass disputes, counted
-from **both** passes, so one disputed edge between two spans contributes two
-and the total does not change when the files are swapped;
+from **both** passes, so the total does not change when the files are swapped;
 `only_first` and `only_second` are mentions the other pass did not mark at
 all, which usually means the ignore rules need work.
+
+These six fields are **not a single denominator.** `agreed`, `kind_conflicts`
+and `occurrence_conflicts` count one per matched pair of mentions, while
+`boundary_conflicts` counts spans from both passes, so a single disputed
+boundary contributes two in the simple case and more where one pass split a
+mention the other kept whole. Do not compute an agreement ratio by summing
+them; report the fields separately and say which passes were compared.
 
 **Keep per-note disagreement detail in controlled storage.** It names which
 spans a reviewer disputed and does not belong in this repository, its issues
