@@ -35,6 +35,16 @@ def source_revision() -> str | None:
 
 
 def run(args: argparse.Namespace) -> dict[str, object]:
+    if args.command in ("prepare", "tokenizers"):
+        from .tokenization import check, prepare
+
+        if args.command == "prepare":
+            return {"cached": prepare()}
+        try:
+            return {"tokenizers": {name: check(name) for name in CANDIDATES}}
+        except OSError:
+            raise RecordError("tokenizer assets are not cached, run prepare first") from None
+
     gold = args.notes.read_bytes()
     notes = read_notes(gold)
     if args.command == "validate":
@@ -78,6 +88,8 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     validate = commands.add_parser("validate", help="check labeled notes")
     validate.add_argument("notes", type=Path)
+    commands.add_parser("prepare", help="download pinned tokenizer assets, the only networked step")
+    commands.add_parser("tokenizers", help="check cached tokenizers, windows and offsets offline")
     score = commands.add_parser("evaluate", help="score supplied dev predictions")
     score.add_argument("notes", type=Path)
     score.add_argument("predictions", type=Path)

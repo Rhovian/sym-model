@@ -24,6 +24,8 @@ Held-out evaluation runs separately, after the primary build is frozen.
 | Boundary | Responsibility |
 | --- | --- |
 | [Record reader](../sym_model/records.py) | Validate labels, check IDs and drop malformed model spans |
+| [Windows](../sym_model/windows.py) | Split sentences, budget tokens, map offsets back and merge duplicates |
+| [Tokenizers](../sym_model/tokenization.py) | Prepare pinned assets and check offsets offline against them |
 | [Scorer](../sym_model/evaluation.py) | Apply occurrence and confidence filters, match spans and count errors |
 | [Command line](../sym_model/__main__.py) | Read input bytes, hash them, run evaluation and optionally save a record |
 | [ML smoke test](../sym_model/smoke.py) | Exercise training and CPU export with generated token IDs |
@@ -31,10 +33,12 @@ Held-out evaluation runs separately, after the primary build is frozen.
 
 ## Planned adapters
 
-Preserve the original string and map tokens back to it. Include special tokens
-and any schema prompt in the token budget. Long notes need sentence windows
-with one shared sentence. Merge overlaps in original coordinates. Test tokens
-that include a leading space and record the fallback for an oversize sentence.
+[The tokenizer and window contract](tokenization.md) covers the shared part:
+code point coordinates with no normalization, special tokens and the schema
+prompt inside the budget, sentence windows sharing one sentence, the fallback
+that cuts an oversize sentence, leading-space offsets and duplicate removal in
+original coordinates. It records the measured budget per candidate and the
+unresolved Ettin window and DeBERTa packaging questions.
 
 Span models learn from positive mentions. Keep label descriptions versioned
 with the checkpoint. Exercise the same fixed count during evaluation and
@@ -52,7 +56,8 @@ Compare the exported CPU graph with the training runtime before testing
 weight-only quantization. Inventory the operators and verify them on each
 target. Package the selected graph, tokenizer, ordered labels, manifest and
 model card together. Pin the manifest and verify each artifact's digest and
-size before loading. Tokenizer conversion still needs parity evidence for
-DeBERTa, whose pinned revision provides a SentencePiece model.
+size before loading. DeBERTa's pinned revision ships no `tokenizer.json`, so a
+release must pin the converted file and the
+[measured parity gap](tokenization.md#unresolved) must be closed first.
 
 Application UI, downloads and on-device draft review belong to the consumer.

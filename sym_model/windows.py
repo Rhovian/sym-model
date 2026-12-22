@@ -1,0 +1,193 @@
+"""Split a note into token windows and map decoded positions back to the original.
+
+Offsets everywhere are zero-based Python code point indices with an exclusive
+end, matching `docs/protocol.md`. Nothing in this module normalizes, trims or
+re-encodes the note: every window is a verbatim slice of the text it was given.
+"""
+
+import re
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+
+# The reader defines which characters a mention may begin and end on. Decoded
+# edges are tightened with the same rule so a span it would reject never ships.
+from .records import Prediction, RecordError, Span, _word
+
+# Offsets of each token in a string, as a fast tokenizer's `offset_mapping`
+# reports them with `add_special_tokens=False`.
+type Offsets = Callable[[str], list[tuple[int, int]]]
+
+# A sentence ends at a terminator with its trailing quotes and spaces, or at a
+# line break. Every character stays inside exactly one sentence.
+_END = re.compile(r"[.!?…]+[\"'”’)\]]*[^\S\n]*|\n+")
+
+#: Tokens repeated from the previous piece when an oversize sentence is cut, so
+#: a mention no longer than this is still seen whole inside one piece. Capped at
+#: a quarter of the window, so repeated context never dominates a small budget.
+CUT_OVERLAP = 4
+
+
+@dataclass(frozen=True)
+class Window:
+    """A verbatim `text[start:end]` slice that fits one forward pass."""
+
+    start: int
+    end: int
+    tokens: int
+    #: True when an oversize sentence was cut. A mention longer than
+    #: `CUT_OVERLAP` tokens can still straddle two pieces of such a sentence.
+    cut: bool
+
+
+def budget(window: int, *, special: int, schema: int = 0) -> int:
+    """Content tokens left in `window` positions after fixed overhead."""
+    if special < 0 or schema < 0 or window - special - schema < 1:
+        raise RecordError("overhead leaves no room for note tokens")
+    return window - special - schema
+
+
+def sentences(text: str) -> list[tuple[int, int]]:
+    """Partition the text into consecutive sentence spans covering every character."""
+    spans, start = [], 0
+    for match in _END.finditer(text):
+        if match.end() > start:
+            spans.append((start, match.end()))
+            start = match.end()
+    if start < len(text):
+        spans.append((start, len(text)))
+    return spans
+
+
+def _cut(text: str, offsets: Offsets, limit: int, start: int, end: int) -> list[tuple[int, int]]:
+    """Cut one oversize sentence into pieces that each fit `limit` on their own.
+
+    A piece after the first begins mid-word, and a SentencePiece model with
+    `add_dummy_prefix` prepends a marker to such a fragment, so a piece costs
+    more tokens standing alone than it did inside the sentence. Boundaries are
+    therefore taken from the remaining text's own encoding rather than from one
+    tokenization of the whole sentence, which is what overflowed the budget.
+    The raise is a backstop: no pinned tokenizer reaches it, and overflowing
+    loudly beats handing back a window that inference would quietly truncate.
+    """
+    pieces, first = [], start
+    while first < end:
+        marks = offsets(text[first:end])
+        if len(marks) <= limit:
+            pieces.append((first, end))
+            break
+        take = limit
+        stop = first + marks[take - 1][1]
+        pieces.append((first, stop))
+        if len(offsets(text[first:stop])) > limit:
+            raise RecordError("a window piece does not fit the budget on its own")
+        # Step back a few tokens so a mention across the cut stays whole once.
+        back = max(1, take - min(CUT_OVERLAP, limit // 4))
+        first = first + marks[back - 1][1] if back < take else stop
+    return pieces
+
+
+def _units(text: str, offsets: Offsets, limit: int) -> list[tuple[int, int, int, bool]]:
+    """Sentences, with any sentence longer than a whole window cut into pieces.
+
+    Each unit carries the cost of encoding it on its own. Standing alone is the
+    most a unit can ever cost, because a leading marker disappears and tokens
+    merge once it follows other text, so summing units can only overestimate.
+    """
+    units = []
+    for start, end in sentences(text):
+        tokens = len(offsets(text[start:end]))
+        if tokens <= limit:
+            units.append((start, end, tokens, False))
+        else:
+            for a, b in _cut(text, offsets, limit, start, end):
+                units.append((a, b, len(offsets(text[a:b])), True))
+    return units
+
+
+def windows(text: str, offsets: Offsets, limit: int) -> list[Window]:
+    """Pack sentences into windows of at most `limit` tokens, sharing one sentence.
+
+    Consecutive windows overlap by their boundary sentence so a mention near a
+    break is seen whole at least once. Callers must merge the duplicate hits.
+    Every returned window is sized by its own slice and holds at most `limit`.
+    """
+    if limit < 1:
+        raise RecordError("window limit must be positive")
+    units = _units(text, offsets, limit)
+    packed: list[Window] = []
+    first = 0
+    while first < len(units):
+        last, total = first, 0
+        while last < len(units) and (last == first or total + units[last][2] <= limit):
+            total += units[last][2]
+            last += 1
+        # The sum bounds the window from above, so the pack already fits. Record
+        # what the assembled slice really costs rather than that upper bound.
+        tokens = len(offsets(text[units[first][0] : units[last - 1][1]]))
+        cut = any(unit[3] for unit in units[first:last])
+        packed.append(Window(units[first][0], units[last - 1][1], tokens, cut))
+        if last >= len(units):
+            break
+        first = last - 1 if last - 1 > first else last
+    return packed
+
+
+def locate(window: Window, start: int, end: int, text: str) -> tuple[int, int]:
+    """Translate a window-relative character span into original note coordinates.
+
+    SentencePiece tokens carry their leading space and a token may trail into
+    punctuation, so both decoded edges are tightened onto word characters, the
+    rule the reader enforces. The note itself is never normalized.
+    """
+    first, stop = window.start + start, window.start + end
+    if not 0 <= start < end or stop > window.end:
+        raise RecordError("decoded span falls outside its window")
+    while first < stop and not _word(text[first]):
+        first += 1
+    while stop > first and not _word(text[stop - 1]):
+        stop -= 1
+    if first == stop:
+        raise RecordError("decoded span covers no word characters")
+    return first, stop
+
+
+def recovers(window: Window, text: str, offsets: Offsets, span: tuple[int, int]) -> bool:
+    """Whether some run of this window's tokens decodes back to exactly `span`.
+
+    This is the question a consumer asks of a window before trusting it to hold
+    a mention: a span straddling a cut answers False from every window.
+    """
+    marks = offsets(text[window.start : window.end])
+    for first, (opens, _) in enumerate(marks):
+        if window.start + opens > span[0]:
+            break  # Later tokens begin past the mention and can only overshoot.
+        for last in range(first, len(marks)):
+            try:
+                found = locate(window, marks[first][0], marks[last][1], text)
+            except RecordError:
+                break
+            if found == span:
+                return True
+            if found[1] >= span[1]:
+                break  # Widening the run further only overshoots the end.
+    return False
+
+
+def merge(hits: Iterable[Prediction]) -> list[Prediction]:
+    """Drop duplicates from overlapping windows, keeping one hit per span.
+
+    Only identical offsets collapse. A phrase that repeats keeps one hit per
+    occurrence, so overlapping a labeled absence is never treated as the same
+    event as a later present mention.
+
+    A window that missed the negation context can be the confident one, so an
+    occurrence claim outranks confidence: a `had=true` hit is never discarded
+    for a `had=false` hit on the same span. The protocol's occurrence filter
+    then decides, instead of this function deciding for it.
+    """
+    best: dict[Span, Prediction] = {}
+    for hit in hits:
+        current = best.get(hit.span)
+        if current is None or (hit.had, hit.score) > (current.had, current.score):
+            best[hit.span] = hit
+    return sorted(best.values(), key=lambda hit: (hit.span.start, hit.span.end, hit.span.kind))

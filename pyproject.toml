@@ -12,6 +12,10 @@ ml = [
     "onnx==1.23.2",
     "onnxruntime==1.28.0",
     "onnxscript>=0.5,<1",
+    # DeBERTa v3's pinned revision ships only spm.model, so the fast tokenizer is
+    # converted at load time. Depend on the converter directly, not through gliner2.
+    "protobuf>=6,<8",
+    "sentencepiece>=0.2,<1",
     "torch==2.16.0",
     "transformers==5.27.1",
 ]
@@ -32,7 +36,16 @@ strict = true
 files = ["sym_model", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["gliner2.*", "numpy.*", "onnx.*", "onnxruntime.*", "torch.*", "transformers.*"]
+module = [
+    "gliner2.*",
+    "huggingface_hub.*",
+    "numpy.*",
+    "onnx.*",
+    "onnxruntime.*",
+    "sentencepiece.*",
+    "torch.*",
+    "transformers.*",
+]
 follow_imports = "skip"
 ignore_missing_imports = true
 

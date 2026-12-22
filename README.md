@@ -51,7 +51,24 @@ These are fixture expectations. No candidate has been scored here.
 
 [Model revisions](models.lock.toml) pin the inputs to the comparison.
 [Architecture](docs/architecture.md) covers how annotations, predictions,
-evaluation and export fit together.
+evaluation and export fit together. [The tokenizer and window
+contract](docs/tokenization.md) covers offsets, token budgets and long notes.
+
+## Check the tokenizers
+
+Preparation is the only step that reaches the network, and it caches tokenizer
+and configuration assets only. No weights are downloaded.
+
+```sh
+uv run --locked --extra ml python -m sym_model prepare
+uv run --locked --extra ml python -m sym_model tokenizers
+```
+
+The check then runs offline and reports, per pinned revision, the token budget
+left after special and schema tokens, the windows a note needs, whether any
+window exceeds its budget and whether every fixture mention maps back to the
+same substring. The default test suite runs neither command; the matching test
+is opt-in behind `SYM_TOKENIZER_CHECK=1`.
 
 ## Exercise the ML stack
 

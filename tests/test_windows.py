@@ -1,0 +1,230 @@
+import json
+import os
+import re
+import unittest
+from pathlib import Path
+from typing import Any
+
+from sym_model.records import Prediction, RecordError, Span
+from sym_model.windows import (
+    CUT_OVERLAP,
+    Offsets,
+    budget,
+    locate,
+    merge,
+    recovers,
+    sentences,
+    windows,
+)
+
+FIXTURE = Path(__file__).resolve().parents[1] / "examples/windows.json"
+
+# The fixture's declared rule: a token is a run of non-space characters with its
+# leading space, the way a SentencePiece token carries the space before its word.
+TOKEN = re.compile(r"\s*\S+")
+
+RAMBLE = "I kept a long unpunctuated list of tea toast rice beans pears plums and more tea"
+
+
+def spaced(text: str) -> list[tuple[int, int]]:
+    return [match.span() for match in TOKEN.finditer(text)]
+
+
+def chunked(text: str) -> list[tuple[int, int]]:
+    """Fixed five-character tokens, so a sentence seam merges two partial tokens.
+
+    Subword vocabularies behave this way: a window holds fewer tokens than the
+    sum of its sentences, so a window's size must come from the assembled slice.
+    """
+    return [(index, min(index + 5, len(text))) for index in range(0, len(text), 5)]
+
+
+def load() -> list[dict[str, Any]]:
+    notes: list[dict[str, Any]] = json.loads(FIXTURE.read_text(encoding="utf-8"))["notes"]
+    return notes
+
+
+def decoded(text: str, offsets: Offsets, limit: int, span: tuple[int, int]) -> bool:
+    """Whether any window over this text can hand the span back."""
+    return any(recovers(pane, text, offsets, span) for pane in windows(text, offsets, limit))
+
+
+class SentenceTest(unittest.TestCase):
+    def test_partition_covers_every_character_verbatim(self) -> None:
+        for text in (
+            "I made tea. I skipped the toast. No pain.",
+            "\U0001f331 Tea!! 茶を飲んだ… Done",
+            "no terminator at all",
+            "\n\nLeading breaks.\nThen more\n",
+            'She said "tea." Then nothing.',
+        ):
+            with self.subTest(length=len(text)):
+                spans = sentences(text)
+                self.assertEqual("".join(text[a:b] for a, b in spans), text)
+                self.assertEqual([a for a, _ in spans[1:]], [b for _, b in spans[:-1]])
+                self.assertTrue(all(a < b for a, b in spans))
+
+
+class WindowTest(unittest.TestCase):
+    def test_window_size_comes_from_the_assembled_slice(self) -> None:
+        # A tokenizer that merges across the seam must not leave a stale sum.
+        body = "I made tea. I skipped the toast. I drank the tea anyway. No pain."
+        seamed = windows(body, chunked, 8)
+        self.assertEqual([(p.start, p.end, p.tokens) for p in seamed[:1]], [(0, 33, 7)])
+        for pane in seamed:
+            self.assertEqual(pane.tokens, len(chunked(body[pane.start : pane.end])))
+            self.assertLessEqual(pane.tokens, 8)
+
+    def test_cut_pieces_fit_the_budget_standing_alone(self) -> None:
+        # A piece after the first starts mid-word. Measured in context it looks
+        # smaller than it encodes on its own, which is how a window overflows.
+        panes = windows(RAMBLE, spaced, 6)
+        self.assertTrue(all(pane.cut for pane in panes))
+        for pane in panes:
+            self.assertLessEqual(len(spaced(RAMBLE[pane.start : pane.end])), 6)
+            self.assertEqual(pane.tokens, len(spaced(RAMBLE[pane.start : pane.end])))
+        # The pieces still reach every character of the oversize sentence.
+        self.assertEqual(panes[0].start, 0)
+        self.assertEqual(panes[-1].end, len(RAMBLE))
+        for before, after in zip(panes, panes[1:], strict=False):
+            self.assertLessEqual(after.start, before.end)
+        self.assertFalse(windows("one two three", spaced, 3)[0].cut)
+
+    def test_mention_across_a_cut_survives_only_within_the_overlap(self) -> None:
+        self.assertEqual(CUT_OVERLAP, 4)
+        # Short mentions either side of a cut come back whole.
+        for span in ((35, 38), (77, 80), (35, 44)):
+            with self.subTest(span=span):
+                self.assertTrue(decoded(RAMBLE, spaced, 6, span))
+        # A mention longer than the repeated context still straddles two pieces.
+        # `cut` is the only signal a consumer gets for it.
+        self.assertFalse(decoded(RAMBLE, spaced, 6, (14, 38)))
+        self.assertEqual(RAMBLE[14:38], "unpunctuated list of tea")
+
+    def test_budget_subtracts_special_and_schema_tokens(self) -> None:
+        self.assertEqual(budget(512, special=2), 510)
+        self.assertEqual(budget(512, special=2, schema=10), 500)
+        self.assertEqual(budget(7999, special=2), 7997)
+        for kwargs in ({"special": 512}, {"special": 2, "schema": 510}, {"special": -1}):
+            with self.subTest(**kwargs), self.assertRaises(RecordError):
+                budget(512, **kwargs)
+        with self.assertRaises(RecordError):
+            windows("Tea.", spaced, 0)
+
+
+class MappingTest(unittest.TestCase):
+    def test_decoded_edges_tighten_onto_word_characters(self) -> None:
+        text = "\U0001f331 Tea, no Tea."
+        (pane,) = windows(text, spaced, 8)
+        marks = spaced(text)
+        # The second token is " Tea," : a leading space a SentencePiece model
+        # absorbs and a trailing comma. Both edges must come back to the word,
+        # or the reader rejects the span and the scorer silently drops it.
+        self.assertEqual(text[marks[1][0] : marks[1][1]], " Tea,")
+        self.assertEqual(locate(pane, marks[1][0], marks[1][1], text), (2, 5))
+        self.assertEqual(locate(pane, marks[3][0], marks[3][1], text), (10, 13))
+        for first, stop in ((0, 0), (0, 400), (1, 2)):
+            with self.subTest(first=first), self.assertRaises(RecordError):
+                locate(pane, first, stop, text)
+
+    def test_window_edges_land_on_note_characters(self) -> None:
+        # A window ends on a sentence boundary, so its last characters are the
+        # terminator and the space after it. Both decoded edges are tightened.
+        body = "I made tea. I skipped the toast. I drank the tea anyway. No pain."
+        pane = windows(body, spaced, 10)[0]
+        self.assertEqual(body[pane.start : pane.end], "I made tea. I skipped the toast. ")
+        self.assertEqual(locate(pane, 0, pane.end - pane.start, body), (0, 31))
+        self.assertEqual(body[0:31], "I made tea. I skipped the toast")
+
+    def test_repeats_stay_distinct_and_an_occurrence_claim_outranks_score(self) -> None:
+        tea = Span("drink", 45, 48)
+        merged = merge(
+            [
+                Prediction(Span("drink", 7, 10), True, 0.9),
+                Prediction(tea, True, 0.72),
+                Prediction(tea, True, 0.81),
+                # A window that missed the negation is the confident one. The
+                # present hit must not be dropped before the protocol filters.
+                Prediction(tea, False, 0.93),
+                Prediction(Span("drink", 44, 48), True, 0.99),
+                Prediction(Span("food", 7, 10), True, 0.5),
+            ]
+        )
+        self.assertEqual(
+            [(p.span.kind, p.span.start, p.span.end, p.had, p.score) for p in merged],
+            [
+                ("drink", 7, 10, True, 0.9),
+                ("food", 7, 10, True, 0.5),
+                ("drink", 44, 48, True, 0.99),
+                ("drink", 45, 48, True, 0.81),
+            ],
+        )
+
+
+class FixtureTest(unittest.TestCase):
+    """The checked-in fixture is what #22 and #27 consume, so it cannot drift."""
+
+    def test_consumer_fixture_matches_this_module(self) -> None:
+        for note in load():
+            text, limit = note["text"], note["budget"]
+            with self.subTest(id=note["id"]):
+                self.assertEqual([list(s) for s in sentences(text)], note["sentences"])
+                self.assertEqual(
+                    [
+                        {"start": p.start, "end": p.end, "tokens": p.tokens, "cut": p.cut}
+                        for p in windows(text, spaced, limit)
+                    ],
+                    note["windows"],
+                )
+                self.assertEqual(len(text), note["code_points"])
+                self.assertEqual(len(text.encode("utf-16-le")) // 2, note["utf16"])
+                for mention in note["mentions"]:
+                    start, end = mention["start"], mention["end"]
+                    # Both edges sit on word characters, so the reader accepts
+                    # the span and a consumer can quote it directly.
+                    self.assertEqual(text[start:end].strip(), text[start:end])
+                    self.assertEqual(
+                        [len(text[:i].encode("utf-16-le")) // 2 for i in (start, end)],
+                        mention["utf16"],
+                    )
+                raw = note.get("window_hits")
+                if raw is not None:
+                    hits = [
+                        Prediction(Span(h["kind"], h["start"], h["end"]), h["had"], h["score"])
+                        for h in raw
+                    ]
+                    self.assertEqual(
+                        [
+                            {
+                                "kind": p.span.kind,
+                                "start": p.span.start,
+                                "end": p.span.end,
+                                "had": p.had,
+                                "score": p.score,
+                            }
+                            for p in merge(hits)
+                        ],
+                        note["merged"],
+                    )
+
+
+@unittest.skipUnless(
+    os.environ.get("SYM_TOKENIZER_CHECK"), "set SYM_TOKENIZER_CHECK=1 after prepare"
+)
+class PinnedTokenizerTest(unittest.TestCase):
+    """Opt-in, outside the default suite: needs `python -m sym_model prepare`."""
+
+    def test_every_pinned_tokenizer_windows_and_recovers_offline(self) -> None:
+        from sym_model import CANDIDATES
+        from sym_model.tokenization import check
+
+        for name in CANDIDATES:
+            with self.subTest(name=name):
+                try:
+                    report = check(name)
+                except OSError as error:
+                    self.skipTest(f"asset not cached: {type(error).__name__}")
+                self.assertTrue(report["fast"])
+                # A window over its own budget is truncated at inference.
+                self.assertEqual(report["windows_over_budget"], 0)
+                self.assertEqual(report["unrecovered"], 0)
