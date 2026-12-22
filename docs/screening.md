@@ -92,10 +92,10 @@ table at all — its only embedding parameters are
 400-token input and returns shape `(1, 400, 64)` without error, under both
 `sans_pos` and `absolute`.
 
-**Consequence.** Exceeding the declared range degrades silently instead of
-raising, which is exactly why #3's `budget() = min(lock, checkpoint)` is the
-right conservative rule. Ettin's note budget is **7,997** (7,999 − 2 specials),
-not 8,190.
+The model accepted input beyond the declared range. The [tokenizer
+check](../sym_model/tokenization.py) takes the smaller of the lock and
+checkpoint limits before subtracting special tokens. Ettin's note budget
+is **7,997** (7,999 − 2 specials).
 
 **Recommendation (owner's call, not applied):** record 7,999 for Ettin in the
 lock, so the lock states a model property rather than a tokenizer default.
@@ -107,10 +107,7 @@ project as a claim to verify against the checkpoint that will be shipped.
 
 ### Confirming the GLiNER2 512
 
-#3 first reported `configured_positions: null` for both GLiNER2 repositories and
-asked #21 to confirm it, then reported 512 after reading the bundled encoder
-config. **512 is available from the pinned repositories themselves**, by two
-routes:
+Two sources establish the **512-position limit** for both GLiNER2 models.
 
 - **Bundled, and the one to prefer.** Both pinned repositories also ship
   `encoder_config/config.json`, which *does* declare
@@ -126,11 +123,8 @@ routes:
 Only the *top-level* `config.json` of each repository lacks a position field,
 which is what `AutoConfig` reads and rejects.
 
-**Recommendation to #3, stated once:** read `encoder_config/config.json` for the
-GLiNER2 pair and report **512** with that file as the source. Do not fall back
-to `null`, which would discard a fact checkable offline from pinned assets.
-Whether that matches #3's reader as written cannot be checked from here — that
-code is unmerged at `5668ddb`.
+The [tokenizer check](../sym_model/tokenization.py) reports **512** for both
+models and identifies `encoder_config/config.json` as the source.
 
 Either way the value is **inherited, not independently trained**: the lock's 512
 is correct, but it is only as stable as the bundled encoder config, because

@@ -32,10 +32,8 @@ unresolved unlabeled drafts, queues every error for private review and reports
 one boundary pair are unresolved too, in either label order, so no annotation
 row order can produce a settled verdict.
 
-The two unresolved reasons are provisional: the mapping from overlap to
-verdict needs the annotation policy from
-[issue 15](https://github.com/Rhovian/sym-model/issues/15), which the roadmap
-table does not yet list. A run with no unresolved reason but a proven false
+The [annotation policy](annotation.md) still needs independent calibration.
+A run with no unresolved reason but a proven false
 event reports `gate: pending_ruling`, so its report is never byte-identical to
 one with nothing to review. The bar itself is open: the owner decides whether a
 proven false event blocks selection. Accuracy targets still need owner
@@ -66,6 +64,54 @@ while the checkpoint configures 7,999.
 any candidate. Span-grid coverage is fixture-scale, not a corpus estimate. The
 Ettin-68M tokenizer digest is unconfirmed, and GLiNER2.5 cannot be built offline
 or exported on the project's dynamo path. Follow-ups belong to issues 5 and 6.
+
+### 2026-12-21 · Window budgets follow the checkpoint, not the lock
+
+`python -m sym_model tokenizers` loaded all five pinned tokenizers offline as
+fast tokenizers and recovered all 12 fixture mentions at both the real and a
+small budget, for every revision.
+
+Ettin 150M configures 7,999 positions where [the lock](../models.lock.toml)
+records 8,192, so the window is clamped to the smaller of the two.
+[#21](https://github.com/Rhovian/sym-model/issues/21) reconciled the pair: the
+lock recorded `model_max_length` from the tokenizer, which Ettin ships
+byte-identical from ModernBERT-base, while the model declares 7,999, as does
+Ettin 68M. An upstream family choice, not a typo. The lock is unchanged;
+recording 7,999 is the owner's call. The four others agree with the lock.
+
+GLiNER2's 512 is inherited rather than declared: the extractor `config.json`
+has no position field and the value comes from the bundled encoder config,
+which #21 traced to the deberta-v3-base and mdeberta-v3-base backbones. Neither
+backbone is pinned. Reading only the extractor config left both candidates
+unverified until the encoder config was cached. The schema deduction is a
+separate cost and the only one we control: 10 tokens of serialized prompt,
+which the GLiNER2 rows pay and the taggers do not. That prompt is a placeholder,
+not GLiNER2's real serialized schema, so both GLiNER2 note budgets are
+provisional and will move when the real schema and label descriptions are
+fixed. Choosing them, and whether the lock records 7,999, both stay open.
+
+#21 also established that neither position number is enforced upstream — a
+`sans_pos` ModernBERT has no absolute position table and both GLiNER2
+tokenizers carry the `1e30` `model_max_length` sentinel — so over-length input
+degrades silently. That makes this clamp the only guard, which is the argument
+for reading the checkpoint instead of trusting the lock.
+
+Sizing a cut piece by its in-context tokenization understated it, because a
+piece beginning mid-word gains a `add_dummy_prefix` marker when encoded alone.
+At a 6-token budget that produced a 7-token window on `gliner2-base-v1` and
+`deberta-v3-base`, which would surface only as truncation at inference.
+Boundaries are now chosen against each piece's own encoding and
+`windows_over_budget` is asserted to be zero for every revision. DeBERTa v3's
+pinned revision ships no `tokenizer.json`, so its fast tokenizer is converted
+from `spm.model` at load time; the conversion matches the pinned SentencePiece
+model on token counts everywhere but differs on piece identity for long runs of
+a single repeated character. Budgets are therefore safe and identifiers are
+not, so a release must pin the converted file. The alternative, treating the
+conversion as equivalent, was rejected because the divergence is measurable.
+`protobuf` and `sentencepiece` became direct `ml` dependencies rather than
+transitive ones through `gliner2[train]`, since the tagger family needs the
+converter too. Details and the per-candidate budgets are in
+[the window contract](tokenization.md).
 
 ## What to record for the next decision
 

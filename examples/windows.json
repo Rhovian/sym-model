@@ -1,0 +1,143 @@
+{
+  "schema_version": 2,
+  "coordinates": "Zero-based Python code point indices with an exclusive end, as in docs/protocol.md.",
+  "token_rule": "A token is a run of non-space characters with its leading space, mimicking SentencePiece.",
+  "cut_overlap": 4,
+  "budget_example": {
+    "candidate": "fastino/gliner2-multi-v1",
+    "window": 512,
+    "special_tokens": 2,
+    "schema_tokens": 10,
+    "content_budget": 500,
+    "provisional": "schema_tokens is a placeholder prompt, not GLiNER2's real schema. content_budget moves with it."
+  },
+  "notes": [
+    {
+      "id": "unicode",
+      "category": "single",
+      "text": "🌱 Tea, no Tea.",
+      "code_points": 14,
+      "utf16": 15,
+      "sentences": [
+        [0, 14]
+      ],
+      "mentions": [
+        {"kind": "drink", "start": 2, "end": 5, "had": true, "utf16": [3, 6]},
+        {"kind": "drink", "start": 10, "end": 13, "had": false, "utf16": [11, 14]}
+      ],
+      "budget": 8,
+      "windows": [
+        {"start": 0, "end": 14, "tokens": 4, "cut": false}
+      ]
+    },
+    {
+      "id": "repeat",
+      "category": "mixed",
+      "text": "I planned tea, skipped it, then had tea",
+      "code_points": 39,
+      "utf16": 39,
+      "sentences": [
+        [0, 39]
+      ],
+      "mentions": [
+        {"kind": "drink", "start": 10, "end": 13, "had": false, "utf16": [10, 13]},
+        {"kind": "drink", "start": 36, "end": 39, "had": true, "utf16": [36, 39]}
+      ],
+      "budget": 8,
+      "windows": [
+        {"start": 0, "end": 39, "tokens": 8, "cut": false}
+      ],
+      "window_hits": [
+        {"kind": "drink", "start": 10, "end": 13, "had": false, "score": 0.66},
+        {"kind": "drink", "start": 36, "end": 39, "had": true, "score": 0.88}
+      ],
+      "merged": [
+        {"kind": "drink", "start": 10, "end": 13, "had": false, "score": 0.66},
+        {"kind": "drink", "start": 36, "end": 39, "had": true, "score": 0.88}
+      ]
+    },
+    {
+      "id": "overlap",
+      "category": "mixed",
+      "text": "Tea, no chest pain.",
+      "code_points": 19,
+      "utf16": 19,
+      "sentences": [
+        [0, 19]
+      ],
+      "mentions": [
+        {"kind": "drink", "start": 0, "end": 3, "had": true, "utf16": [0, 3]},
+        {"kind": "symptom", "start": 8, "end": 18, "had": false, "utf16": [8, 18]}
+      ],
+      "budget": 8,
+      "windows": [
+        {"start": 0, "end": 19, "tokens": 4, "cut": false}
+      ],
+      "window_hits": [
+        {"kind": "drink", "start": 0, "end": 3, "had": true, "score": 0.95},
+        {"kind": "symptom", "start": 14, "end": 18, "had": true, "score": 0.61}
+      ],
+      "merged": [
+        {"kind": "drink", "start": 0, "end": 3, "had": true, "score": 0.95},
+        {"kind": "symptom", "start": 14, "end": 18, "had": true, "score": 0.61}
+      ]
+    },
+    {
+      "id": "oversize",
+      "category": "ramble",
+      "text": "I kept a long unpunctuated list of tea toast rice beans pears plums and more tea",
+      "code_points": 80,
+      "utf16": 80,
+      "sentences": [
+        [0, 80]
+      ],
+      "mentions": [
+        {"kind": "drink", "start": 35, "end": 38, "had": true, "utf16": [35, 38]},
+        {"kind": "drink", "start": 77, "end": 80, "had": true, "utf16": [77, 80]}
+      ],
+      "budget": 6,
+      "windows": [
+        {"start": 0, "end": 31, "tokens": 6, "cut": true},
+        {"start": 26, "end": 55, "tokens": 6, "cut": true},
+        {"start": 49, "end": 80, "tokens": 6, "cut": true}
+      ]
+    },
+    {
+      "id": "crossing",
+      "category": "ramble",
+      "text": "I made tea. I skipped the toast. I drank the tea anyway. No pain.",
+      "code_points": 65,
+      "utf16": 65,
+      "sentences": [
+        [0, 12],
+        [12, 33],
+        [33, 57],
+        [57, 65]
+      ],
+      "mentions": [
+        {"kind": "drink", "start": 7, "end": 10, "had": true, "utf16": [7, 10]},
+        {"kind": "food", "start": 26, "end": 31, "had": false, "utf16": [26, 31]},
+        {"kind": "drink", "start": 45, "end": 48, "had": true, "utf16": [45, 48]},
+        {"kind": "symptom", "start": 60, "end": 64, "had": false, "utf16": [60, 64]}
+      ],
+      "budget": 10,
+      "windows": [
+        {"start": 0, "end": 33, "tokens": 7, "cut": false},
+        {"start": 12, "end": 57, "tokens": 9, "cut": false},
+        {"start": 33, "end": 65, "tokens": 7, "cut": false}
+      ],
+      "window_hits": [
+        {"kind": "drink", "start": 7, "end": 10, "had": true, "score": 0.9},
+        {"kind": "drink", "start": 45, "end": 48, "had": true, "score": 0.72},
+        {"kind": "drink", "start": 45, "end": 48, "had": true, "score": 0.81},
+        {"kind": "drink", "start": 45, "end": 48, "had": false, "score": 0.93},
+        {"kind": "food", "start": 26, "end": 31, "had": false, "score": 0.4}
+      ],
+      "merged": [
+        {"kind": "drink", "start": 7, "end": 10, "had": true, "score": 0.9},
+        {"kind": "food", "start": 26, "end": 31, "had": false, "score": 0.4},
+        {"kind": "drink", "start": 45, "end": 48, "had": true, "score": 0.81}
+      ]
+    }
+  ]
+}

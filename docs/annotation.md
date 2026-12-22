@@ -34,8 +34,8 @@ plain reading; they behave differently in scoring.
 | Outcome | `had` | In the gold file | Scoring effect |
 | --- | --- | --- | --- |
 | **Present mention** | `true` | Labeled | Counts toward recall. A missing draft is a miss. |
-| **Absent mention** | `false` | Labeled | Never a target. A draft at these exact boundaries is a wrong item *and* is counted by `drafts_on_negative_mentions`, under any kind. |
-| **Ignored span** | — | Not labeled at all | A draft here is a wrong item with no diagnostic of its own. |
+| **Absent mention** | `false` | Labeled | Never a target. A draft at these exact boundaries counts toward `false_events` under any kind. |
+| **Ignored span** | — | Not labeled at all | A draft touching no labeled mention counts toward `unresolved_unlabeled`. |
 
 Label an **absent mention** when the writer's own item did not reach them:
 it was skipped, declined, negated, retracted, or planned — whether the plan was
@@ -60,10 +60,9 @@ The distinction is deliberate: absent mentions are the negatives the evaluation
 work needs, so inflating them with scenery would make that diagnostic
 meaningless. Keep the counts of each class in the calibration report.
 
-`drafts_on_negative_mentions` is the field the scorer emits today. Issue 16 is
-expected to replace it with per-reason counts (`false_events`, `wrong_kinds`,
-`unresolved_overlaps`, `unresolved_unlabeled`). Those names are **prospective**:
-they are not in this branch, and this guide follows whatever lands.
+The [scoring protocol](protocol.md#metrics) assigns each wrong draft to one
+of four counts. A wrong kind at the exact boundaries of a present mention
+increments `wrong_kinds`. A partial overlap increments `unresolved_overlaps`.
 
 ## Judgment calls
 
@@ -285,14 +284,10 @@ items from gold alone and depends on the context filter to suppress them.
 The asymmetry is the point: the same gold file feeds both families, and the
 span family's loss of absent mentions is visible rather than implicit. Predicting
 `Tea` and `pain [14,18)` on the second note finds the drink and adds one wrong
-item. Overlap with a labeled span alone does not prove a false event: `pain`
-lands inside `chest pain [8,18)` without matching it, so it is not an exact
-boundary match and [the protocol](protocol.md#metrics) does not count it as a
-draft on a negative mention. That diagnostic misses partial overlaps today, so
-final review must still account for every wrong item.
+item. The predicted `pain` lies inside `chest pain [8,18)`. The scorer counts
+one unresolved overlap and blocks the gate pending private review.
 
-Whatever classification issue 16 settles on, this policy is what makes it well
-defined. Because gold is disjoint, at most one labeled mention can share a
+Because gold is disjoint, at most one labeled mention can share a
 draft's exact boundaries, so a scorer never has to decide between "the writer's
 own absent item" and "the right mention under the wrong kind" for one span.
 Contradictory same-offset gold would have made that reason depend on label
@@ -316,8 +311,6 @@ disagreement is measured rather than negotiated away.
      examples/calibration/labels-15.jsonl path/to/reviewer.jsonl
    ```
 
-   This command does not touch the shared command line entry point, so it keeps
-   working while issues 3 and 16 edit `sym_model/__main__.py`.
 4. Only then adjudicate the differences and record what changed in the guide.
 
 The report carries counts and input digests only: `agreed`, `kind_conflicts`,

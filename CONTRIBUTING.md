@@ -37,6 +37,10 @@ the suite with the extra installed also covers the checks that skip without it.
   `uv.lock`. Verify CPU wheel availability and run the smoke check.
 - Pair model weights and tokenizer revisions in `models.lock.toml`. Update
   tests and document any change to labels, decoding, offsets or filters.
+  Tokenizer assets come from `python -m sym_model prepare`, the only networked
+  step. Keep `python -m sym_model tokenizers` offline and out of the default
+  suite, and follow [the window contract](docs/tokenization.md). After
+  preparing, run the opt-in check with `SYM_TOKENIZER_CHECK=1`.
 - Keep the default test suite offline. Put temporary inputs in test-specific
   directories. Keep generated corpora in ignored `data/`, local reports in
   `runs/` and model outputs in `artifacts/`.

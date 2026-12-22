@@ -8,7 +8,8 @@ Final acceptance criteria require owner approval before training.
 Use UTF-8 JSON Lines with one record per line. Each note has a unique
 nonblank string `id`, a nonblank `category`, the original nonblank `text`
 (up to 4,000 Unicode code points) and a `spans` array. Use `ramble` for the
-long-note slice. Label every mention, including skipped and negated items.
+long-note slice. Follow the [annotation guide](annotation.md) for skipped,
+negated and ignored items. Gold mentions must have disjoint spans.
 
 | Span field | Contract |
 | --- | --- |
@@ -47,11 +48,11 @@ and counted. Investigate any drops before relying on a report.
    removed, including a prediction that rightly asserts absence; they measure
    what the filters contribute, not only the errors they removed.
 5. Classify every wrong item into exactly one reason. Exact boundaries on a
-   labeled negative mention are a `false_event`, even when the kind differs.
-   Exact boundaries on a labeled positive under another kind are a
-   `wrong_kind`. A partial overlap, a containment, or labels that disagree at
-   one boundary pair are an `unresolved_overlap`, and a draft touching no
-   labeled mention is `unresolved_unlabeled`. Classification never depends on
+   labeled negative mention count toward `false_events`, even when the kind
+   differs. Exact boundaries on a labeled positive under another kind count
+   toward `wrong_kinds`. Partial overlaps and containment count toward
+   `unresolved_overlaps`. A draft touching no labeled mention counts toward
+   `unresolved_unlabeled`. Classification never depends on
    the order of labels in a note. An overlap alone never proves a false event:
    those two reasons wait for the annotation policy or private adjudication.
 6. Queue every error once for private review: wrong items by reason, missed
