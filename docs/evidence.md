@@ -22,6 +22,26 @@ threshold can remove a false draft and then lose a real item. Keep the
 wrong-note rate and item recall side by side, and report long notes separately.
 The example exercises metric behavior. It supplies no model quality evidence.
 
+### 2026-12-21 · Screened three compact challengers, admitted one
+
+**Status and scope** · Configuration audit and offline measurement for
+[issue 21](https://github.com/Rhovian/sym-model/issues/21). No weights were
+loaded for any candidate, so nothing here is a dev measurement or a release
+result. Full evidence, measured values and the admission table:
+[screening report](screening.md).
+
+**Decision** · Recorded before any candidate had a dev score. Ettin-68M admitted
+as a scaling probe; EdgeCoder-31M excluded from the long-note role; GLiNER2.5
+small admitted for export investigation only. All five original candidates
+retained — no replacement, no lock edit, no roster approval. One lock
+discrepancy referred to the owner: Ettin's window records the tokenizer's 8,192
+while the checkpoint configures 7,999.
+
+**Gaps** · No extraction quality, recall or pretrained-parity evidence exists for
+any candidate. Span-grid coverage is fixture-scale, not a corpus estimate. The
+Ettin-68M tokenizer digest is unconfirmed, and GLiNER2.5 cannot be built offline
+or exported on the project's dynamo path. Follow-ups belong to issues 5 and 6.
+
 ## What to record for the next decision
 
 Add a dated entry here or link a reviewed research note. Include the question,
