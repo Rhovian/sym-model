@@ -23,11 +23,13 @@ suite. CI also runs the CPU check with those libraries installed.
 uv sync --locked --extra ml --no-build
 uv pip check
 uv run --locked --extra ml python -m sym_model.smoke
+uv run --locked --extra ml python -m unittest discover -s tests -v
 ```
 
 The smoke check exercises the trainer imports, seed, one synthetic token
 classification step and exported logits. A passing miniature graph says
-nothing about the accuracy or deployability of a trained candidate.
+nothing about the accuracy or deployability of a trained candidate. Rerunning
+the suite with the extra installed also covers the checks that skip without it.
 
 ## Changes that affect results
 

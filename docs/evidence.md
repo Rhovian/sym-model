@@ -41,6 +41,32 @@ one with nothing to review. The bar itself is open: the owner decides whether a
 proven false event blocks selection. Accuracy targets still need owner
 approval, so the scorer has no pass value at all.
 
+### 2026-12-21 · Screened three compact challengers, admitted one
+
+**Status and scope** · Configuration audit and offline measurement for
+[issue 21](https://github.com/Rhovian/sym-model/issues/21). No weights were
+loaded for any candidate, so nothing here is a dev measurement or a release
+result. Full evidence, measured values and the admission table:
+[screening report](screening.md).
+
+**Provenance** · Source revision `b4c01b9`; macOS Darwin 25.6.0 `arm64`, CPU
+only, 4 torch threads; Python 3.14.11, torch 2.16.0, transformers 5.27.1,
+gliner2 2.2.0. Commands are listed in the report's Reproducing section; the
+coverage figures regenerate with
+`uv run --locked --extra ml python -m unittest discover -s tests`.
+
+**Decision** · Recorded before any candidate had a dev score. Ettin-68M admitted
+as a scaling probe; EdgeCoder-31M excluded from the long-note role; GLiNER2.5
+small admitted for export investigation only. All five original candidates
+retained — no replacement, no lock edit, no roster approval. One lock
+discrepancy referred to the owner: Ettin's window records the tokenizer's 8,192
+while the checkpoint configures 7,999.
+
+**Gaps** · No extraction quality, recall or pretrained-parity evidence exists for
+any candidate. Span-grid coverage is fixture-scale, not a corpus estimate. The
+Ettin-68M tokenizer digest is unconfirmed, and GLiNER2.5 cannot be built offline
+or exported on the project's dynamo path. Follow-ups belong to issues 5 and 6.
+
 ## What to record for the next decision
 
 Add a dated entry here or link a reviewed research note. Include the question,
