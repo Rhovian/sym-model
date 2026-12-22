@@ -22,6 +22,25 @@ threshold can remove a false draft and then lose a real item. Keep the
 wrong-note rate and item recall side by side, and report long notes separately.
 The example exercises metric behavior. It supplies no model quality evidence.
 
+### 2026-12-21 · An overlap is not proof of a false event
+
+A draft inside a negated mention, such as the symptom in `Tea, no chest pain.`,
+left exact-boundary diagnostics at zero while adding a wrong item. The scorer
+now splits wrong items into false events, wrong kinds, unresolved overlaps and
+unresolved unlabeled drafts, queues every error for private review and reports
+`gate` as `blocked` while anything unresolved remains. Labels that disagree at
+one boundary pair are unresolved too, in either label order, so no annotation
+row order can produce a settled verdict.
+
+The two unresolved reasons are provisional: the mapping from overlap to
+verdict needs the annotation policy from
+[issue 15](https://github.com/Rhovian/sym-model/issues/15), which the roadmap
+table does not yet list. A clean run holding a proven false event reports
+`gate: pending_ruling` so it is never byte-identical to a clean one, and the
+bar itself is open: the owner decides whether a proven false event blocks
+selection. Accuracy targets still need owner approval, so the scorer has no
+pass value at all.
+
 ## What to record for the next decision
 
 Add a dated entry here or link a reviewed research note. Include the question,

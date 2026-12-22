@@ -39,10 +39,30 @@ and counted. Investigate any drops before relying on a report.
 3. Divide notes with at least one wrong draft by all notes. Compute recall
    from totals across mentions, then repeat on the ramble slice. Undefined
    recall is JSON `null`. Keep the supporting counts beside each ratio.
-4. Count drafts on notes with zero positives. Separately count wrong drafts
-   at the exact boundaries of labeled negative mentions, even if the kind
-   differs. That diagnostic misses partial overlaps and unlabeled events.
-   Final review must account for every wrong item.
+4. Count drafts on notes with zero positives, whole-note exact matches and
+   predictions the occurrence flag suppressed, separating those that sit on an
+   expected mention. Repeat the item counts over the unfiltered predictions,
+   meaning every predicted span before the occurrence and confidence filters.
+   The `unfiltered_*` counts therefore include drafts the filters correctly
+   removed, including a prediction that rightly asserts absence; they measure
+   what the filters contribute, not only the errors they removed.
+5. Classify every wrong item into exactly one reason. Exact boundaries on a
+   labeled negative mention are a `false_event`, even when the kind differs.
+   Exact boundaries on a labeled positive under another kind are a
+   `wrong_kind`. A partial overlap, a containment, or labels that disagree at
+   one boundary pair are an `unresolved_overlap`, and a draft touching no
+   labeled mention is `unresolved_unlabeled`. Classification never depends on
+   the order of labels in a note. An overlap alone never proves a false event:
+   those two reasons wait for the annotation policy or private adjudication.
+6. Queue every error once for private review: wrong items by reason, missed
+   mentions, and suppressed expected mentions under that reason rather than
+   twice. The queue names notes and offsets, so keep it out of public reports
+   and out of the checkout. Publish its size only.
+7. Report `gate` as `blocked` while any unresolved reason or discarded
+   malformed prediction remains, and as `pending_ruling` when the run is
+   otherwise clean but holds a proven false event. A clean run is `undecided`.
+   The scorer never reports a pass: accuracy targets need owner approval, and
+   whether a proven false event blocks selection is an open owner decision.
 
 ## Selection and evaluation boundaries
 
@@ -68,10 +88,13 @@ uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predi
 ```
 
 This creates `runs/demo-070.json` exclusively. Pick a new name to repeat it.
-The report includes aggregate counts, timestamp, platform, Python version,
-project seed, threshold, candidate revision and SHA-256 values of both inputs
-and lockfiles. A dirty or unavailable checkout yields a null source revision.
-Record comparisons from a clean commit. The candidate name declares the
+The report is `schema_version` 2 and includes aggregate counts with their
+numerators and denominators, wrong items by reason, the review queue size,
+the gate, timestamp, platform, Python version, project seed, threshold,
+candidate revision and SHA-256 values of both inputs and lockfiles. Add
+`--review PATH` to write the private queue to a path outside the checkout.
+A dirty or unavailable checkout yields a null source revision. Record
+comparisons from a clean commit. The candidate name declares the
 source of supplied predictions. The scorer cannot verify training provenance.
 
 For a model run, retain checkpoint, tokenizer, rules and data hashes, the

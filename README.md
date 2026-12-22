@@ -39,6 +39,12 @@ score against the [notes](examples/notes.jsonl).
 
 These are fixture expectations. No candidate has been scored here.
 
+Wrong items are split by reason. An overlap with a negated mention is not
+proof of a false event, so it leaves the run's `gate` `blocked` for review.
+A proven false event reports `pending_ruling`; there is no pass value.
+Per-note errors stay in a private queue that `--review PATH` writes outside
+the checkout; published reports carry aggregate counts only.
+
 ## What we're comparing
 
 | Candidate | Method | Token window | Question |
