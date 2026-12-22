@@ -8,7 +8,8 @@
     "window": 512,
     "special_tokens": 2,
     "schema_tokens": 10,
-    "content_budget": 500
+    "content_budget": 500,
+    "provisional": "schema_tokens is a placeholder prompt, not GLiNER2's real schema. content_budget moves with it."
   },
   "notes": [
     {

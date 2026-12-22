@@ -80,9 +80,16 @@ def load(candidate: str) -> Any:
     """Load one pinned tokenizer from the cache, pinned to the weights revision."""
     from transformers import AutoTokenizer
 
-    return AutoTokenizer.from_pretrained(
-        candidate, revision=CANDIDATES[candidate]["revision"], local_files_only=True
-    )
+    try:
+        return AutoTokenizer.from_pretrained(
+            candidate, revision=CANDIDATES[candidate]["revision"], local_files_only=True
+        )
+    except OSError:
+        # `transformers` reports an uncached revision as a bare OSError, so ask
+        # the cache which it is. An unreadable asset still raises as itself.
+        if cached(candidate, "tokenizer_config.json") is None:
+            raise RecordError("tokenizer assets are not cached, run prepare first") from None
+        raise
 
 
 def offsets(tokenizer: Any) -> Offsets:
@@ -183,9 +190,6 @@ def check(candidate: str) -> dict[str, object]:
         "lock_window": locked,
         "declared_positions": declared,
         "positions_source": source,
-        # None when no cached configuration declares a count, so an unverified
-        # window is never reported as a confirmed one.
-        "window_matches_config": None if declared is None else declared >= locked,
         "special_tokens": special,
         "schema_tokens": schema,
         "content_budget": limit,

@@ -1,11 +1,9 @@
-import json
 import os
 import re
 import unittest
-from pathlib import Path
-from typing import Any
 
-from sym_model.records import Prediction, RecordError, Span
+from sym_model.records import Prediction, RecordError, Span, word
+from sym_model.tokenization import fixture
 from sym_model.windows import (
     CUT_OVERLAP,
     Offsets,
@@ -16,8 +14,6 @@ from sym_model.windows import (
     sentences,
     windows,
 )
-
-FIXTURE = Path(__file__).resolve().parents[1] / "examples/windows.json"
 
 # The fixture's declared rule: a token is a run of non-space characters with its
 # leading space, the way a SentencePiece token carries the space before its word.
@@ -39,9 +35,18 @@ def chunked(text: str) -> list[tuple[int, int]]:
     return [(index, min(index + 5, len(text))) for index in range(0, len(text), 5)]
 
 
-def load() -> list[dict[str, Any]]:
-    notes: list[dict[str, Any]] = json.loads(FIXTURE.read_text(encoding="utf-8"))["notes"]
-    return notes
+def prefixed(text: str) -> list[tuple[int, int]]:
+    """`chunked`, plus the marker SentencePiece prepends to a mid-word fragment.
+
+    Subword vocabularies split words, so a cut taken from one tokenization of
+    the whole sentence can start mid-word and `add_dummy_prefix` charges that
+    fragment an extra token on its own. Word-aligned callbacks cannot show this,
+    which is why the overflow first appeared only against the real tokenizers.
+    """
+    marks = chunked(text)
+    if marks and text[:1].isalnum():
+        marks.insert(0, (0, 0))
+    return marks
 
 
 def decoded(text: str, offsets: Offsets, limit: int, span: tuple[int, int]) -> bool:
@@ -78,28 +83,42 @@ class WindowTest(unittest.TestCase):
     def test_cut_pieces_fit_the_budget_standing_alone(self) -> None:
         # A piece after the first starts mid-word. Measured in context it looks
         # smaller than it encodes on its own, which is how a window overflows.
-        panes = windows(RAMBLE, spaced, 6)
-        self.assertTrue(all(pane.cut for pane in panes))
-        for pane in panes:
-            self.assertLessEqual(len(spaced(RAMBLE[pane.start : pane.end])), 6)
-            self.assertEqual(pane.tokens, len(spaced(RAMBLE[pane.start : pane.end])))
-        # The pieces still reach every character of the oversize sentence.
-        self.assertEqual(panes[0].start, 0)
-        self.assertEqual(panes[-1].end, len(RAMBLE))
-        for before, after in zip(panes, panes[1:], strict=False):
-            self.assertLessEqual(after.start, before.end)
+        # `prefixed` charges the marker, so a boundary taken from the whole
+        # sentence's tokenization hands back a 7-token piece for a 6-token one.
+        for offsets in (spaced, prefixed):
+            panes = windows(RAMBLE, offsets, 6)
+            with self.subTest(offsets=offsets.__name__):
+                self.assertTrue(all(pane.cut for pane in panes))
+                for pane in panes:
+                    size = len(offsets(RAMBLE[pane.start : pane.end]))
+                    self.assertLessEqual(size, 6)
+                    self.assertEqual(pane.tokens, size)
+                # The pieces still reach every character of the sentence.
+                self.assertEqual(panes[0].start, 0)
+                self.assertEqual(panes[-1].end, len(RAMBLE))
+                for before, after in zip(panes, panes[1:], strict=False):
+                    self.assertLessEqual(after.start, before.end)
         self.assertFalse(windows("one two three", spaced, 3)[0].cut)
+        # A budget too small for one marked token raises instead of looping on
+        # a zero-width mark. Offsets callbacks are not assumed to advance.
+        with self.assertRaises(RecordError):
+            windows(RAMBLE, prefixed, 1)
 
     def test_mention_across_a_cut_survives_only_within_the_overlap(self) -> None:
+        # At a 6-token budget the cap leaves a 1-token repeat, so the
+        # guarantee is CUT_OVERLAP + 1 = 2 tokens on either side of a cut.
         self.assertEqual(CUT_OVERLAP, 4)
-        # Short mentions either side of a cut come back whole.
-        for span in ((35, 38), (77, 80), (35, 44)):
+        # `list of` and `list of tea` cross the boundary the pieces would take
+        # without the repeat, and lie inside the piece the repeat creates. They
+        # are the spans that tell the overlap apart from no overlap at all.
+        for span in ((27, 34), (27, 38)):
             with self.subTest(span=span):
                 self.assertTrue(decoded(RAMBLE, spaced, 6, span))
-        # A mention longer than the repeated context still straddles two pieces.
-        # `cut` is the only signal a consumer gets for it.
-        self.assertFalse(decoded(RAMBLE, spaced, 6, (14, 38)))
-        self.assertEqual(RAMBLE[14:38], "unpunctuated list of tea")
+        self.assertEqual(RAMBLE[27:38], "list of tea")
+        # Two tokens before the cut exceed the repeat, so no piece holds this
+        # one. `cut` on the window is the only signal a consumer gets for it.
+        self.assertFalse(decoded(RAMBLE, spaced, 6, (14, 34)))
+        self.assertEqual(RAMBLE[14:34], "unpunctuated list of")
 
     def test_budget_subtracts_special_and_schema_tokens(self) -> None:
         self.assertEqual(budget(512, special=2), 510)
@@ -165,7 +184,7 @@ class FixtureTest(unittest.TestCase):
     """The checked-in fixture is what #22 and #27 consume, so it cannot drift."""
 
     def test_consumer_fixture_matches_this_module(self) -> None:
-        for note in load():
+        for note in fixture():
             text, limit = note["text"], note["budget"]
             with self.subTest(id=note["id"]):
                 self.assertEqual([list(s) for s in sentences(text)], note["sentences"])
@@ -180,9 +199,9 @@ class FixtureTest(unittest.TestCase):
                 self.assertEqual(len(text.encode("utf-16-le")) // 2, note["utf16"])
                 for mention in note["mentions"]:
                     start, end = mention["start"], mention["end"]
-                    # Both edges sit on word characters, so the reader accepts
-                    # the span and a consumer can quote it directly.
-                    self.assertEqual(text[start:end].strip(), text[start:end])
+                    # Both edges sit on word characters, the rule the reader
+                    # enforces, so a consumer can quote the span directly.
+                    self.assertTrue(word(text[start]) and word(text[end - 1]))
                     self.assertEqual(
                         [len(text[:i].encode("utf-16-le")) // 2 for i in (start, end)],
                         mention["utf16"],
@@ -209,7 +228,8 @@ class FixtureTest(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("SYM_TOKENIZER_CHECK"), "set SYM_TOKENIZER_CHECK=1 after prepare"
+    os.environ.get("SYM_TOKENIZER_CHECK", "0") not in ("", "0"),
+    "set SYM_TOKENIZER_CHECK=1 after prepare",
 )
 class PinnedTokenizerTest(unittest.TestCase):
     """Opt-in, outside the default suite: needs `python -m sym_model prepare`."""
@@ -225,6 +245,8 @@ class PinnedTokenizerTest(unittest.TestCase):
                 except OSError as error:
                     self.skipTest(f"asset not cached: {type(error).__name__}")
                 self.assertTrue(report["fast"])
+                # Assert the overflow guard over a path that actually ran.
+                self.assertNotEqual(report["cut_windows"], 0)
                 # A window over its own budget is truncated at inference.
                 self.assertEqual(report["windows_over_budget"], 0)
                 self.assertEqual(report["unrecovered"], 0)

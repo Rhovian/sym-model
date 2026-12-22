@@ -9,9 +9,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-# The reader defines which characters a mention may begin and end on. Decoded
-# edges are tightened with the same rule so a span it would reject never ships.
-from .records import Prediction, RecordError, Span, _word
+from .records import Prediction, RecordError, Span, word
 
 # Offsets of each token in a string, as a fast tokenizer's `offset_mapping`
 # reports them with `add_special_tokens=False`.
@@ -21,9 +19,10 @@ type Offsets = Callable[[str], list[tuple[int, int]]]
 # line break. Every character stays inside exactly one sentence.
 _END = re.compile(r"[.!?…]+[\"'”’)\]]*[^\S\n]*|\n+")
 
-#: Tokens repeated from the previous piece when an oversize sentence is cut, so
-#: a mention no longer than this is still seen whole inside one piece. Capped at
-#: a quarter of the window, so repeated context never dominates a small budget.
+#: Tokens repeated from the previous piece when an oversize sentence is cut. A
+#: mention crossing a cut keeps at most this many tokens on the near side, so
+#: one of at most `CUT_OVERLAP + 1` tokens stays whole inside a single piece.
+#: Capped at a quarter of the window: at a 6-token budget the repeat is 1.
 CUT_OVERLAP = 4
 
 
@@ -58,7 +57,9 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _cut(text: str, offsets: Offsets, limit: int, start: int, end: int) -> list[tuple[int, int]]:
+def _cut(
+    text: str, offsets: Offsets, limit: int, start: int, end: int
+) -> list[tuple[int, int, int]]:
     """Cut one oversize sentence into pieces that each fit `limit` on their own.
 
     A piece after the first begins mid-word, and a SentencePiece model with
@@ -66,21 +67,24 @@ def _cut(text: str, offsets: Offsets, limit: int, start: int, end: int) -> list[
     more tokens standing alone than it did inside the sentence. Boundaries are
     therefore taken from the remaining text's own encoding rather than from one
     tokenization of the whole sentence, which is what overflowed the budget.
-    The raise is a backstop: no pinned tokenizer reaches it, and overflowing
-    loudly beats handing back a window that inference would quietly truncate.
+    The raise is a backstop for a budget too small for one marked token; raising
+    beats handing back a window that inference would quietly truncate.
     """
     pieces, first = [], start
     while first < end:
         marks = offsets(text[first:end])
         if len(marks) <= limit:
-            pieces.append((first, end))
+            pieces.append((first, end, len(marks)))
             break
         take = limit
-        stop = first + marks[take - 1][1]
-        pieces.append((first, stop))
-        if len(offsets(text[first:stop])) > limit:
+        # A zero-width marker must not stall the cut, so a piece spans a character.
+        stop = first + max(marks[take - 1][1], 1)
+        size = len(offsets(text[first:stop]))
+        if size > limit:
             raise RecordError("a window piece does not fit the budget on its own")
-        # Step back a few tokens so a mention across the cut stays whole once.
+        pieces.append((first, stop, size))
+        # Step back so a mention across the cut stays whole once. The cap holds
+        # `back` above 1 while it is below `take`, so the cut moves forward.
         back = max(1, take - min(CUT_OVERLAP, limit // 4))
         first = first + marks[back - 1][1] if back < take else stop
     return pieces
@@ -99,8 +103,7 @@ def _units(text: str, offsets: Offsets, limit: int) -> list[tuple[int, int, int,
         if tokens <= limit:
             units.append((start, end, tokens, False))
         else:
-            for a, b in _cut(text, offsets, limit, start, end):
-                units.append((a, b, len(offsets(text[a:b])), True))
+            units += [(a, b, size, True) for a, b, size in _cut(text, offsets, limit, start, end)]
     return units
 
 
@@ -142,9 +145,9 @@ def locate(window: Window, start: int, end: int, text: str) -> tuple[int, int]:
     first, stop = window.start + start, window.start + end
     if not 0 <= start < end or stop > window.end:
         raise RecordError("decoded span falls outside its window")
-    while first < stop and not _word(text[first]):
+    while first < stop and not word(text[first]):
         first += 1
-    while stop > first and not _word(text[stop - 1]):
+    while stop > first and not word(text[stop - 1]):
         stop -= 1
     if first == stop:
         raise RecordError("decoded span covers no word characters")

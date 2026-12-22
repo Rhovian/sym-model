@@ -30,37 +30,34 @@ a serialized prompt, and it is ours to change.
 
 | Candidate | Lock window | Declared positions | Declared in | Special | Schema | Note budget |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
-| fastino/gliner2-multi-v1 | 512 | 512 † | `encoder_config/config.json` | 2 | 10 | 500 |
-| fastino/gliner2-base-v1 | 512 | 512 † | `encoder_config/config.json` | 2 | 10 | 500 |
+| fastino/gliner2-multi-v1 | 512 | 512 † | `encoder_config/config.json` | 2 | 10 ◊ | 500 ◊ |
+| fastino/gliner2-base-v1 | 512 | 512 † | `encoder_config/config.json` | 2 | 10 ◊ | 500 ◊ |
 | answerdotai/ModernBERT-base | 8,192 | 8,192 | `config.json` | 2 | 0 | 8,190 |
 | jhu-clsp/ettin-encoder-150m | 8,192 | 7,999 ‡ | `config.json` | 2 | 0 | 7,997 |
 | microsoft/deberta-v3-base | 512 | 512 | `config.json` | 2 | 0 | 510 |
 
-Measured with `python -m sym_model tokenizers` at the pinned revisions. The
-schema column is the serialized span prompt `note >> symptom, food, drink,
-medication`; a longer label set costs the note more room, and `budget_example`
-in the fixture carries the same deduction. Only the GLiNER2 rows pay it.
+Measured with `python -m sym_model tokenizers` at the pinned revisions.
+
+◊ **Provisional.** The schema column is a placeholder prompt, `note >> symptom,
+food, drink, medication`, not GLiNER2's real serialized schema, which is not
+available here. The 10 tokens and therefore the 500-token note budget are
+provisional for both GLiNER2 rows and will move when the real schema and label
+descriptions are fixed. The taggers pay no schema cost, so their budgets are
+not provisional. Choosing the actual schema stays open.
 
 † **Inherited, not declared by GLiNER2.** Neither extractor `config.json` has a
 position field. The 512 comes from the bundled `encoder_config/config.json`,
-which is the backbone's own encoder config, and
-[#21](https://github.com/Rhovian/sym-model/issues/21) independently traced the
-same 512 to the backbones themselves (deberta-v3-base and mdeberta-v3-base).
-Neither backbone is pinned in [the lock](../models.lock.toml).
+the backbone's own encoder config, which
+[#21](https://github.com/Rhovian/sym-model/issues/21) agrees is the right
+source. Neither backbone is pinned in [the lock](../models.lock.toml).
 
-‡ See [Unresolved](#unresolved). The window is clamped to the smaller of the
-lock and the declared positions. When no cached configuration declares a count
-the lock is used and `window_matches_config` reports `null`, so an unverified
-window is never reported as a confirmed one. A cached asset that exists but
-cannot be read raises instead of being reported as absent.
-
-**Nothing upstream enforces either number.** #21 found that a `sans_pos`
-ModernBERT has no absolute position table, so a model configured for 100
-positions ran a 400-token input without complaint, and that both GLiNER2
-tokenizers declare the `1e30` `model_max_length` sentinel. Over-length input
-therefore degrades silently rather than raising anywhere. This clamp is the
-only thing that truncates at the declared limit, which is why it reads the
-checkpoint rather than trusting the lock.
+‡ The window is clamped to the smaller of the lock and the declared positions,
+and nothing upstream enforces either number, so this clamp is the only thing
+that truncates. See [the evidence log](evidence.md) for the reconciliation and
+the measurements behind both footnotes. When no cached configuration declares a
+count the lock is used and the report leaves `declared_positions` null, so an
+unverified window is never reported as a confirmed one. A cached asset that
+exists but cannot be read raises instead of being reported as absent.
 
 ## Windows
 
@@ -83,8 +80,10 @@ budget that handed back a 7-token window on `gliner2-base-v1` and
 and `windows_over_budget` in the check pins this at zero for every revision.
 
 Consecutive pieces repeat up to `CUT_OVERLAP` tokens, capped at a quarter of
-the window, so a mention of at most that many tokens plus one is still seen
-whole inside a single piece. **A longer mention can still straddle two pieces,
+the window. A mention crossing a cut keeps at most that many tokens on the near
+side, so one of at most `CUT_OVERLAP + 1` tokens is still seen whole inside a
+single piece. The cap is what applies at a small budget: with `cut_overlap: 4`
+in the fixture but a 6-token budget the repeat is 1 and the guarantee is 2. **A longer mention can still straddle two pieces,
 and then no window contains it.** `cut` on the window is the only signal a
 consumer gets; [#22](https://github.com/Rhovian/sym-model/issues/22) must count
 those windows rather than expect a per-mention report, which this module cannot
@@ -96,9 +95,13 @@ SentencePiece tokens carry the space before their word: ` tea` spans `[9, 13)`
 in `I planned tea, …` while the word is `[10, 13)`. A token can equally trail
 into punctuation, as ` Tea,` does. `locate()` therefore tightens both decoded
 edges onto word characters — letters, digits, underscores and combining marks,
-the same rule [the reader](../sym_model/records.py) enforces — instead of
-normalizing the text. Without that, a span like `Tea,` is rejected by the
-reader and silently dropped and counted by `read_predictions`. A leading run of
+`records.word` — instead of normalizing the text. Without that, a span like
+`Tea,` is rejected by the reader and silently dropped and counted by
+`read_predictions`. That is only the first of the reader's two span rules: it
+also rejects a span that splits a word, which `locate` does **not** enforce,
+because the cut path starts pieces mid-word by construction. A draft over
+`punctuated` inside `unpunctuated` has word-character edges and is still
+dropped and counted, so #22 must check that rule itself. A leading run of
 spaces can leave the first character unreachable from any token, so never
 assume token offsets cover the whole note.
 
@@ -137,15 +140,13 @@ command: the check is opt-in behind `SYM_TOKENIZER_CHECK=1`.
 
 ## Unresolved
 
-- **Ettin positions — reconciled with #21, lock unchanged.** The lock records
-  8,192 and the pinned `config.json` configures 7,999. #21 traced the root
-  cause: Ettin 150M ships ModernBERT-base's tokenizer byte-identical, and that
-  `tokenizer_config.json` declares `model_max_length: 8192`, so the lock
-  recorded the tokenizer's number while the model declares its own. Ettin 68M
-  also declares 7,999, so this is an upstream family choice rather than a typo.
-  The window code uses 7,999 and the budget is 7,997. #21 recommends the lock
-  record 7,999; that is the owner's call and the lock stays as it is. The other
-  four agree with the lock, GLiNER2 by way of its inherited encoder config.
+- **Ettin positions.** Lock 8,192, checkpoint 7,999; the window code uses
+  7,999 and the budget is 7,997. Reconciled with
+  [#21](https://github.com/Rhovian/sym-model/issues/21) and recorded with its
+  root cause in [the evidence log](evidence.md). The lock is unchanged and
+  changing it is the owner's call.
+- **GLiNER2 schema size.** The 10-token prompt above is a placeholder, so both
+  GLiNER2 note budgets are provisional until the real schema is fixed.
 - **DeBERTa tokenizer packaging.** The pinned revision ships `spm.model` and
   `tokenizer_config.json` but no `tokenizer.json` or `special_tokens_map.json`,
   so `transformers` converts the SentencePiece model at load time. Against the

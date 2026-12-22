@@ -42,7 +42,10 @@ which #21 traced to the deberta-v3-base and mdeberta-v3-base backbones. Neither
 backbone is pinned. Reading only the extractor config left both candidates
 unverified until the encoder config was cached. The schema deduction is a
 separate cost and the only one we control: 10 tokens of serialized prompt,
-which the GLiNER2 rows pay and the taggers do not.
+which the GLiNER2 rows pay and the taggers do not. That prompt is a placeholder,
+not GLiNER2's real serialized schema, so both GLiNER2 note budgets are
+provisional and will move when the real schema and label descriptions are
+fixed. Choosing them, and whether the lock records 7,999, both stay open.
 
 #21 also established that neither position number is enforced upstream — a
 `sans_pos` ModernBERT has no absolute position table and both GLiNER2

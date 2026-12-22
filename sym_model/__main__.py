@@ -40,10 +40,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
 
         if args.command == "prepare":
             return {"cached": prepare()}
-        try:
-            return {"tokenizers": {name: check(name) for name in CANDIDATES}}
-        except OSError:
-            raise RecordError("tokenizer assets are not cached, run prepare first") from None
+        return {"tokenizers": {name: check(name) for name in CANDIDATES}}
 
     gold = args.notes.read_bytes()
     notes = read_notes(gold)
