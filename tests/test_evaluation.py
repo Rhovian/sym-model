@@ -36,7 +36,7 @@ KIND_AND_EXTRA = {
     "b": [Prediction(TEA, True, 1)],
 }
 
-# Each case asserts the whole vector against the header, so a rename or a reorder fails too.
+# Cases assert the whole vector against the header, so a rename fails. Order is documented only.
 COLUMNS = """notes wrong_notes wrong_note_rate exact_notes exact_note_rate found items recall
     ramble_found ramble_items ramble_recall missed_items wrong_items false_events wrong_kinds
     unresolved_overlaps unresolved_unlabeled drafts_on_empty_notes suppressed_by_occurrence
