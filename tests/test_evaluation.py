@@ -36,16 +36,14 @@ KIND_AND_EXTRA = {
     "b": [Prediction(TEA, True, 1)],
 }
 
-# Each case asserts the whole metric vector, so no mutation hides in an unasserted key.
-# Columns in metric order: notes, wrong_notes, wrong_note_rate, exact_notes, exact_note_rate,
-# found, items, recall, ramble_found, ramble_items, ramble_recall, missed_items, wrong_items,
-# false_events, wrong_kinds, unresolved_overlaps, unresolved_unlabeled, drafts_on_empty_notes,
-# suppressed_by_occurrence, suppressed_expected_mentions, unfiltered_found, unfiltered_recall,
-# unfiltered_wrong_items, unfiltered_wrong_notes, dropped_predictions, review_queue, unresolved,
-# gate. A dash is an undefined ratio.
-type Case = tuple[str, dict[str, Note], dict[str, list[Prediction]], float, str]
+# Each case asserts the whole vector against the header, so a rename or a reorder fails too.
+COLUMNS = """notes wrong_notes wrong_note_rate exact_notes exact_note_rate found items recall
+    ramble_found ramble_items ramble_recall missed_items wrong_items false_events wrong_kinds
+    unresolved_overlaps unresolved_unlabeled drafts_on_empty_notes suppressed_by_occurrence
+    suppressed_expected_mentions unfiltered_found unfiltered_recall unfiltered_wrong_items
+    unfiltered_wrong_notes dropped_predictions review_queue unresolved gate"""
 
-CASES: tuple[Case, ...] = (
+CASES = (
     (
         "identical drafts count once and the flag filters first",
         RAMBLE,
@@ -64,14 +62,14 @@ CASES: tuple[Case, ...] = (
         "a wrong kind and an unlabeled draft differ",
         TWO_NOTES,
         KIND_AND_EXTRA,
-        0,
+        0.0,
         "2 1 0.5 1 0.5 1 2 0.5 0 1 0 1 2 0 1 0 1 0 0 0 1 0.5 2 1 0 3 1 blocked",
     ),
     (
         "containment either way is unresolved",
         OVERLAPS,
         drafts(TEA, INSIDE, AROUND),
-        0,
+        0.0,
         "1 1 1 0 0 1 1 1 0 0 - 0 2 0 0 2 0 0 0 0 1 1 2 1 0 2 2 blocked",
     ),
     (
@@ -85,28 +83,28 @@ CASES: tuple[Case, ...] = (
         "a labeled negative is a false event under any kind",
         notes({TEA: True, TOAST: False}),
         drafts(Span("symptom", 8, 13)),
-        0,
+        0.0,
         "1 1 1 0 0 0 1 0 0 0 - 1 1 1 0 0 0 0 0 0 0 0 1 1 0 2 0 pending_ruling",
     ),
     (
         "labels disagreeing at one boundary pair stay unresolved",
         notes(CONFLICT),
         drafts(OTHER_KIND),
-        0,
+        0.0,
         "1 1 1 0 0 0 1 0 0 0 - 1 1 0 0 1 0 0 0 0 0 0 1 1 0 2 1 blocked",
     ),
     (
         "the opposite label order scores the same",
         notes(dict(reversed(list(CONFLICT.items())))),
         drafts(OTHER_KIND),
-        0,
+        0.0,
         "1 1 1 0 0 0 1 0 0 0 - 1 1 0 0 1 0 0 0 0 0 0 1 1 0 2 1 blocked",
     ),
     (
         "a note with no positives has no denominator and no slice",
         notes({TEA: False}, "empty"),
         drafts(TEA),
-        1,
+        1.0,
         "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 1 0 0 0 - 1 1 0 1 0 pending_ruling",
     ),
     (
@@ -125,7 +123,7 @@ class EvaluationTest(unittest.TestCase):
             with self.subTest(name):
                 result = evaluate(gold, predictions, threshold).metrics
                 actual = {key: _text(value) for key, value in result.items()}
-                self.assertEqual(actual, dict(zip(result, expected.split(), strict=True)))
+                self.assertEqual(actual, dict(zip(COLUMNS.split(), expected.split(), strict=True)))
 
     def test_review_queue_and_dropped_outputs(self) -> None:
         # One entry per error, ordered by offsets inside the note.

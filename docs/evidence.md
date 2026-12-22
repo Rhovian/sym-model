@@ -35,11 +35,11 @@ row order can produce a settled verdict.
 The two unresolved reasons are provisional: the mapping from overlap to
 verdict needs the annotation policy from
 [issue 15](https://github.com/Rhovian/sym-model/issues/15), which the roadmap
-table does not yet list. A clean run holding a proven false event reports
-`gate: pending_ruling` so it is never byte-identical to a clean one, and the
-bar itself is open: the owner decides whether a proven false event blocks
-selection. Accuracy targets still need owner approval, so the scorer has no
-pass value at all.
+table does not yet list. A run with no unresolved reason but a proven false
+event reports `gate: pending_ruling`, so its report is never byte-identical to
+one with nothing to review. The bar itself is open: the owner decides whether a
+proven false event blocks selection. Accuracy targets still need owner
+approval, so the scorer has no pass value at all.
 
 ## What to record for the next decision
 

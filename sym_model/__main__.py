@@ -48,6 +48,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         # Note ids and offsets. The caller chose a path outside the checkout.
         with args.review.open("x", encoding="utf-8") as file:
             json.dump([dataclasses.asdict(f) for f in scores.queue], file, indent=2)
+            file.write("\n")
     candidate = CANDIDATES.get(args.candidate)
     report: dict[str, object] = {
         "schema_version": 2,
@@ -89,7 +90,7 @@ def main() -> None:
     score.add_argument("--threshold", type=float, required=True)
     score.add_argument("--candidate", choices=["fixture", *CANDIDATES], required=True)
     score.add_argument("--record", metavar="NAME", help="write a new aggregate report under runs/")
-    score.add_argument("--review", type=Path, help="write the private review queue to PATH")
+    score.add_argument("--review", type=Path, metavar="PATH", help="write the queue to PATH")
     args = parser.parse_args()
     name = getattr(args, "record", None)
     if name is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name):

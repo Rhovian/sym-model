@@ -47,7 +47,7 @@ def _reason(span: Span, note: Note) -> str:
         return "false_events"  # the writer's own words, labeled as absent
     if same == {True}:
         return "wrong_kinds"  # the right mention under the wrong kind
-    if same or any(m.start < span.end and span.start < m.end for m in note.mentions):
+    if any(m.start < span.end and span.start < m.end for m in note.mentions):
         # A partial overlap, a containment, or labels that disagree at one boundary pair.
         return "unresolved_overlaps"
     return "unresolved_unlabeled"
