@@ -24,7 +24,7 @@ Held-out evaluation runs separately, after the primary build is frozen.
 | Boundary | Responsibility |
 | --- | --- |
 | [Record reader](../sym_model/records.py) | Validate labels, check IDs and drop malformed model spans |
-| [Scorer](../sym_model/evaluation.py) | Apply occurrence and confidence filters, match spans and count errors |
+| [Scorer](../sym_model/evaluation.py) | Filter, match spans, classify each error and queue it for private review |
 | [Command line](../sym_model/__main__.py) | Read input bytes, hash them, run evaluation and optionally save a record |
 | [ML smoke test](../sym_model/smoke.py) | Exercise training and CPU export with generated token IDs |
 | [Model lock](../models.lock.toml) | Bind the seed, reference, windows and base revisions |
