@@ -1,16 +1,13 @@
 import unittest
 from dataclasses import fields
+from importlib.util import find_spec
 
-from sym_model.screening import Coverage, coverage
+from sym_model.screening import Coverage, coverage, gliner2_word_offsets
 
-try:
-    from sym_model.screening import gliner2_word_offsets
-
-    gliner2_word_offsets("x")
-except Exception:  # pragma: no cover - the ml extra is optional
-    HAS_GLINER2 = False
-else:
-    HAS_GLINER2 = True
+# Only a missing ml extra may disable the reproduction test. Anything else the
+# pinned splitter does -- a changed signature or yield shape -- must surface as
+# a failure, so the probe tests for the package and nothing more.
+HAS_GLINER2 = find_spec("gliner2") is not None
 
 # Invented cases from the shared fixture contract. Offsets are Python string
 # indices with an exclusive end. Word offsets are what the pinned GLiNER2
@@ -33,13 +30,19 @@ SKIPPED_WORDS = [
 # grid slot even though it is a character substring: "sugar-free yoghurt".
 JOINED_WORDS = [(0, 10), (11, 18)]
 
+# The two notes carrying the distinct failure modes, named so the assertions
+# below do not depend on their position in FIXTURE.
+HYPHEN_NOTE = "Only the sugar-free part agreed with me."
+WIDE_MENTION = "slow roasted lamb shoulder with garlic, rosemary and new potatoes"
+WIDE_NOTE = f"Dinner was {WIDE_MENTION}."
+
 # The notes behind the coverage figures in docs/screening.md. Mentions are
 # (substring, nth occurrence) so the offsets are computed, not hand-counted.
 FIXTURE: list[tuple[str, list[tuple[str, int]]]] = [
     ("Tea, no chest pain.", [("Tea", 0), ("chest pain", 0)]),
     ("I planned tea, skipped it, then had tea", [("tea", 0), ("tea", 1)]),
     ("Had the sugar-free yoghurt.", [("sugar-free yoghurt", 0)]),
-    ("Only the sugar-free part agreed with me.", [("sugar", 0)]),
+    (HYPHEN_NOTE, [("sugar", 0)]),
     ("\U0001f35a Ate rice.", [("rice", 0)]),
     ("Took 500mg paracetamol at noon.", [("paracetamol", 0)]),
     (
@@ -52,10 +55,7 @@ FIXTURE: list[tuple[str, list[tuple[str, int]]]] = [
     ),
     ("No nausea.", [("nausea", 0)]),
     ("She said her migraine was bad; mine was fine.", [("migraine", 0)]),
-    (
-        "Dinner was slow roasted lamb shoulder with garlic, rosemary and new potatoes.",
-        [("slow roasted lamb shoulder with garlic, rosemary and new potatoes", 0)],
-    ),
+    (WIDE_NOTE, [(WIDE_MENTION, 0)]),
     (
         "Drank a litre of sparkling elderflower and lime cordial over the afternoon.",
         [("sparkling elderflower and lime cordial", 0)],
@@ -110,15 +110,10 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(totals, Coverage(16, 14, 1, 1, 0))
         self.assertEqual(totals.ceiling, 0.875)
         # The two failures are distinct: widening the grid fixes only the second.
-        hyphen = FIXTURE[3][0]
-        wide = FIXTURE[10][0]
-        self.assertEqual(
-            coverage(gliner2_word_offsets(hyphen), [_offsets(hyphen, "sugar", 0)], 16).unaligned, 1
-        )
-        self.assertEqual(
-            coverage(gliner2_word_offsets(wide), [_offsets(wide, *FIXTURE[10][1][0])], 12).ceiling,
-            1.0,
-        )
+        hyphen = [_offsets(HYPHEN_NOTE, "sugar", 0)]
+        wide = [_offsets(WIDE_NOTE, WIDE_MENTION, 0)]
+        self.assertEqual(coverage(gliner2_word_offsets(HYPHEN_NOTE), hyphen, 16).unaligned, 1)
+        self.assertEqual(coverage(gliner2_word_offsets(WIDE_NOTE), wide, 12).ceiling, 1.0)
 
 
 if __name__ == "__main__":

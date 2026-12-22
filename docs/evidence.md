@@ -30,6 +30,12 @@ loaded for any candidate, so nothing here is a dev measurement or a release
 result. Full evidence, measured values and the admission table:
 [screening report](screening.md).
 
+**Provenance** · Source revision `b4c01b9`; macOS Darwin 25.6.0 `arm64`, CPU
+only, 4 torch threads; Python 3.14.11, torch 2.16.0, transformers 5.27.1,
+gliner2 2.2.0. Commands are listed in the report's Reproducing section; the
+coverage figures regenerate with
+`uv run --locked --extra ml python -m unittest discover -s tests`.
+
 **Decision** · Recorded before any candidate had a dev score. Ettin-68M admitted
 as a scaling probe; EdgeCoder-31M excluded from the long-note role; GLiNER2.5
 small admitted for export investigation only. All five original candidates

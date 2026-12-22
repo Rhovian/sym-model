@@ -26,15 +26,13 @@ fine-tunable backbone with no task head — built on a meta device from the pinn
 local config. "Published total" is the `safetensors` metadata for the released
 artefact, which includes whatever head the publisher shipped; it is blank for
 the three `.bin`-only repositories, which publish no such metadata. The two
-columns differ for good reasons, and mixing them is what an earlier draft of
-this table did:
+columns are not interchangeable:
 
 | Candidate | Published − bare encoder | What the difference is |
 | --- | ---: | --- |
 | `answerdotai/ModernBERT-base` | +640,960 | the `ForMaskedLM` head (768×768 + 768 + 50,368 decoder bias) |
 | `fastino/gliner2-base-v1` | +24,713,621 | GLiNER2 span, counting and schema heads |
 | `fastino/gliner2-multi-v1` | +29,561,877 | the same heads over a larger vocabulary |
-| `knowledgator/EdgeCoder-31M` | 0 | an RTD discriminator ships bare, with no head |
 
 The "Positions" column is the number the *checkpoint's own pinned assets*
 declare, resolved below for both the GLiNER2 pair and Ettin.
@@ -110,8 +108,8 @@ project as a claim to verify against the checkpoint that will be shipped.
 ### Confirming the GLiNER2 512
 
 #3 reported `configured_positions: null` for both GLiNER2 repositories and asked
-#21 to confirm it. Two routes reach 512, and **an earlier draft of this report
-was wrong to say the value is unavailable from the repositories themselves.**
+#21 to confirm it. **512 is available from the pinned repositories themselves**,
+by two routes:
 
 - **Bundled, and the one to prefer.** Both pinned repositories also ship
   `encoder_config/config.json`, which *does* declare
@@ -125,10 +123,12 @@ was wrong to say the value is unavailable from the repositories themselves.**
   depends on repositories the lock does not pin.
 
 Only the *top-level* `config.json` of each repository lacks a position field,
-which is what `AutoConfig` reads and rejects. **#3's check is the better one:**
-reporting 512 with the bundled file as its source trades nothing away, whereas
-reporting `null` discards a checkable fact. #21 recommends #3 keep the file read
-as it stands; no `CONFIGS` edit is needed.
+which is what `AutoConfig` reads and rejects.
+
+**Recommendation to #3, stated once:** keep reading
+`encoder_config/config.json` for the GLiNER2 pair and keep reporting **512**
+with that file as the source. Do not fall back to `null`, which would discard a
+fact checkable offline from pinned assets. No `CONFIGS` edit is needed.
 
 Either way the value is **inherited, not independently trained**: the lock's 512
 is correct, but it is only as stable as the bundled encoder config, because
@@ -155,19 +155,20 @@ notes carrying 16 mentions:
 | Representable | 14 |
 | Unaligned with word edges | 1 |
 | Wider than 8 words | 1 |
-| Malformed input | 0 |
 | **Ceiling at `max_width` 8** | **0.875** |
 
 **Reproducing this table.** The 12 notes and their mentions are committed as
 `FIXTURE` in [`tests/test_screening.py`](../tests/test_screening.py), and
 `test_reproduces_the_reported_grid_ceiling` regenerates every count above,
 asserting `Coverage(16, 14, 1, 1, 0)` and the 0.875 ceiling. It derives word
-offsets from the pinned splitter rather than from stored constants, so it also
-guards `gliner2_word_offsets` against a future gliner2 bump. It needs the `ml`
-extra and skips without it, which keeps the default suite offline:
+offsets from the pinned splitter rather than from stored constants, so a gliner2
+bump that changes `resolve_word_splitter`'s signature or its `(token, start,
+end)` yield **fails** the test. Only an absent `ml` extra skips it, which keeps
+the lightweight suite offline; the `smoke` job, which installs the extra, runs
+the suite so the figures are regenerated in CI:
 
 ```sh
-uv run --locked --extra ml python -m unittest tests.test_screening -v
+uv run --locked --extra ml python -m unittest discover -s tests -v
 ```
 
 An inverted span is counted as `malformed` rather than `unaligned`. The reader
@@ -230,18 +231,25 @@ model" can quietly stop being able to do the job:
 
 | Family | How the label set is expressed | Cost of the 17-label scheme |
 | --- | --- | --- |
-| Taggers (Ettin-68M, EdgeCoder, ModernBERT, Ettin-150M, DeBERTa) | one linear projection `hidden → 17` | Ettin-68M 512×17 + 17 = **8,721** params; EdgeCoder 384×17 + 17 = **6,545** |
+| Taggers (Ettin-68M, EdgeCoder, ModernBERT, Ettin-150M, DeBERTa) | one linear projection `hidden → 17`, after whatever pre-head the implementation inserts | Ettin-68M **271,377** total; EdgeCoder **6,545** |
 | GLiNER2 pair (`span`) | labels are **text** in the schema prompt, scored against the span grid | no fixed projection; every label costs window tokens, and occurrence is **not** expressible as a span label |
 | GLiNER2.5 (`boundary`) | the same label-text schema, plus record and relation heads | as above, with `enable_records`/`enable_relations` adding structure the task does not need |
 
 Two consequences worth recording:
 
+- **The two families price the head differently, and neither price matters.**
+  `DebertaV2ForTokenClassification` puts the classifier straight on the encoder,
+  so EdgeCoder's whole head is the 384×17 + 17 = **6,545**-parameter projection.
+  `ModernBertForTokenClassification` inserts a `ModernBertPredictionHead` dense
+  plus norm (512×512 + 512 = 262,656) in front of it, so Ettin-68M's head is
+  262,656 + 8,721 = **271,377** — which is why the export row below reports
+  68,416,017 against a 68,144,640 bare encoder. On a 68M backbone that is 0.4%,
+  so head size separates nothing here; it is quoted only so the two figures in
+  this report agree.
 - **EdgeCoder's 128-dim embedding is input-side only.** `embedding_size: 128`
   factorises the *input* token table and projects up to 384 before layer 1; the
-  classification head reads 384-dim hidden states like any other DeBERTa-v2. So
-  the 17-label projection is unaffected by the factorisation, and at 6,545
-  parameters it is free on every candidate here. Head *size* is not what
-  separates these models.
+  classification head reads 384-dim hidden states like any other DeBERTa-v2, so
+  the 17-label projection is unaffected by the factorisation.
 - **The span family cannot carry occurrence in the label.** The 17-label scheme
   encodes "had it" versus "skipped it" in the label itself; GLiNER2's grid
   predicts *kind* for a span, so the occurrence decision has to come from a
@@ -325,10 +333,12 @@ EdgeCoder's exact configured shapes and a 17-label head:
 | `ModernBertForTokenClassification`, Ettin-68M shapes (68,416,017 params) | **OK** |
 
 So EdgeCoder carries **no graph-level export blocker**, and neither does the
-DeBERTa-v2 shape underlying the locked GLiNER2 backbones. Its export risks are
-the BF16 → fp32 cast and the memory above, not a missing operator. This also
-means "no new export risk" is now measured for Ettin-68M rather than inferred
-from ModernBERT coverage.
+768-hidden DeBERTa-v2 shape underlying the locked GLiNER2 backbones. Its export
+risks are the BF16 → fp32 cast and the memory above, not a missing operator.
+This also means "no new export risk" is now measured for Ettin-68M rather than
+inferred from ModernBERT coverage. GLiNER2.5's own 384-hidden
+deberta-v3-xsmall shape was not run; ONNX dispatch does not vary with hidden
+size, so these rows still locate its export defect in the boundary head.
 
 Other notes: 52.8% of its parameters (16,396,800) are the word embedding table,
 leaving a 14.6M body. Tokenizer is DeBERTa-v3 SentencePiece (vocab 128,100),
@@ -404,11 +414,12 @@ only; no roster approval, no lock edit, no replacement of an original candidate.
 | The five pinned candidates | **Retain all five** | No screening result displaces any of them. One lock discrepancy to fix (Ettin window 8,192 → 7,999); owner's call. |
 | `jhu-clsp/ettin-encoder-68m` | **Admit — scaling probe** | Architecture, declared positions (7,999) and configured vocabulary (50,368) match the locked Ettin-150M, so it isolates capacity. 2.6× smaller body, lowest measured long-context memory (1,154 MB at 7,999), MIT, no change to shared window code, 17-label export measured OK. Tokenizer *asset* identity is asserted at family level only — the 68M digest is unfetched (Unresolved 3) — so confirm it before training. |
 | `knowledgator/EdgeCoder-31M` | **Exclude from the long-note role.** Admit only as a 512-window tagger, if at all | Its advertised 8,192 context is unusable on CPU (~7 GB, 5.3× Ettin-150M); card and config disagree (8,192 vs 2,048) and neither is enforced; the only remedy is a CUDA-only kernel outside the pinned set. Cheap and clean at 512 (83 MB), but there it competes with deberta-v3-base rather than with the long-context taggers, and upstream's own GLUE table already places Ettin-68M ahead. |
-| `fastino/gliner2.5-small-v1` | **Admit for export and boundary investigation only — not a drop-in candidate** | Real gain: no `max_width` ceiling, and the graph reproduces the published parameter count exactly. Blockers: ONNX export of **the boundary head** fails on the project's dynamo path (`aten.sort.stable`) while its DeBERTa-v2 encoder exports fine, so the defect is the head, not the backbone; the graph cannot be built offline; it inherits the DeBERTa tokenizer conversion gap through its backbone, and it adds a second suppression head. |
+| `fastino/gliner2.5-small-v1` | **Admit for export and boundary investigation only — not a drop-in candidate** | Real gain: no `max_width` ceiling, and the graph reproduces the published parameter count exactly. Blockers: ONNX export of **the boundary head** fails on the project's dynamo path (`aten.sort.stable`), while DeBERTa-v2 token classification exports fine at two other hidden sizes — its own deberta-v3-xsmall shape was not run, but ONNX dispatch does not turn on hidden size, so the defect is the head rather than the backbone family; the graph cannot be built offline; it inherits the DeBERTa tokenizer conversion gap through its backbone, and it adds a second suppression head. |
 
 **How small could the eligible set get?** The smallest locked candidate is
-~149M. Screening supports going to **68M** (Ettin-68M) with no new tokenizer,
-window, offline or export risk. **31M** is reachable only by giving up the
+~149M. Screening supports going to **68M** (Ettin-68M) with no new window,
+offline or export risk, and no tokenizer change beyond an unconfirmed asset
+digest (Unresolved 3). **31M** is reachable only by giving up the
 long-note role that motivates the long-context family. Parameter count is the
 wrong axis for the long-note question: at realistic lengths the 31M model costs
 five times the memory of a 150M one.
@@ -422,10 +433,9 @@ Separate from the measurements above; none is settled here.
 2. GLiNER2.5's `encoder_config` declares `dtype: "float16"` while the published
    safetensors are F32.
 3. Whether Ettin-68M's `tokenizer.json` is byte-identical to ModernBERT's. The
-   150M/ModernBERT identity is verified; the 68M file was never fetched, and the
-   offline revision pass could not fetch it. This is the one unresolved item an
-   admission reason previously leaned on; that reason is now stated at
-   vocabulary and configuration level only.
+   150M/ModernBERT identity is verified by digest; the 68M file has not been
+   fetched. Its admission rests on vocabulary and configuration agreement only,
+   so confirm this digest before any training run.
 4. Whether `aten::sort.stable` can be registered for the dynamo exporter, or
    whether #6 would accept the deprecated legacy exporter.
 5. Whether gliner2 can be made to load a repository's bundled tokenizer instead
@@ -440,6 +450,12 @@ Separate from the measurements above; none is settled here.
    ranking.
 
 ## Reproducing
+
+**Provenance.** Measured at source revision `b4c01b9` on macOS (Darwin 25.6.0,
+`arm64`, Apple silicon) with Python 3.14.11, torch 2.16.0, transformers 5.27.1
+and gliner2 2.2.0, `torch.get_num_threads() == 4`, CPU only. The forward-delta
+tables are device-dependent in absolute terms; the ratios they are used for
+(EdgeCoder 6,975 MB against Ettin-150M 1,328 MB) are not.
 
 Configuration facts come from each pinned `config.json`,
 `encoder_config/config.json`, `tokenizer_config.json` and `spm.model`. Parameter
