@@ -36,6 +36,10 @@ SCHEMA = "note >> symptom, food, drink, medication"
 FIXTURE = Path(__file__).resolve().parents[1] / "examples/windows.json"
 
 
+class NotCached(RecordError):
+    """A pinned revision is absent from the local cache, which `prepare` fills."""
+
+
 def fixture() -> list[dict[str, Any]]:
     """The shared consumer fixture of invented notes."""
     notes: list[dict[str, Any]] = json.loads(FIXTURE.read_text(encoding="utf-8"))["notes"]
@@ -88,7 +92,7 @@ def load(candidate: str) -> Any:
         # `transformers` reports an uncached revision as a bare OSError, so ask
         # the cache which it is. An unreadable asset still raises as itself.
         if cached(candidate, "tokenizer_config.json") is None:
-            raise RecordError("tokenizer assets are not cached, run prepare first") from None
+            raise NotCached("tokenizer assets are not cached, run prepare first") from None
         raise
 
 

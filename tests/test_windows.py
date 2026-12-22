@@ -236,14 +236,17 @@ class PinnedTokenizerTest(unittest.TestCase):
 
     def test_every_pinned_tokenizer_windows_and_recovers_offline(self) -> None:
         from sym_model import CANDIDATES
-        from sym_model.tokenization import check
+        from sym_model.tokenization import NotCached, check
 
         for name in CANDIDATES:
             with self.subTest(name=name):
                 try:
                     report = check(name)
-                except OSError as error:
-                    self.skipTest(f"asset not cached: {type(error).__name__}")
+                except NotCached as error:
+                    # Only an unprepared cache skips. An unreadable asset raises
+                    # OSError, and a tokenizer fault raises RecordError, so both
+                    # fail here rather than passing for want of a cache.
+                    self.skipTest(str(error))
                 self.assertTrue(report["fast"])
                 # Assert the overflow guard over a path that actually ran.
                 self.assertNotEqual(report["cut_windows"], 0)

@@ -83,8 +83,10 @@ Consecutive pieces repeat up to `CUT_OVERLAP` tokens, capped at a quarter of
 the window. A mention crossing a cut keeps at most that many tokens on the near
 side, so one of at most `CUT_OVERLAP + 1` tokens is still seen whole inside a
 single piece. The cap is what applies at a small budget: with `cut_overlap: 4`
-in the fixture but a 6-token budget the repeat is 1 and the guarantee is 2. **A longer mention can still straddle two pieces,
-and then no window contains it.** `cut` on the window is the only signal a
+in the fixture but a 6-token budget the repeat is 1 and the guarantee is 2.
+
+**A longer mention can still straddle two pieces, and then no window contains
+it.** `cut` on the window is the only signal a
 consumer gets; [#22](https://github.com/Rhovian/sym-model/issues/22) must count
 those windows rather than expect a per-mention report, which this module cannot
 produce because it never sees the labels.
