@@ -61,17 +61,11 @@ and counted. Investigate any drops before relying on a report.
 5. Classify every wrong item into exactly one reason. Exact boundaries on a
    labeled negative mention of the writer's own count toward `false_events`,
    even when the kind differs. Exact boundaries on another person's item count
-   toward `wrong_subjects`, which the writer never denied. Exact boundaries on
-   a labeled positive under another kind count toward `wrong_kinds`. Partial
-   overlaps and containment count toward `unresolved_overlaps`. A draft
-   touching no labeled mention counts toward `unresolved_unlabeled`.
-   Classification never depends on the order of labels in a note, which is the
-   range's job as the mention's identity. An overlap alone never proves a false
-   event, and those reasons wait for the annotation policy or private
-   adjudication.
-   Gold two mentions of which share a code point is unrepresentable and stops
-   the run, exactly as the reader stops it, rather than one label silently
-   overwriting the other.
+   toward `wrong_subjects`. A wrong kind on an otherwise correct positive
+   counts toward `wrong_kinds`. Partial overlap or containment needs review
+   under `unresolved_overlaps`. A draft touching no label counts toward
+   `unresolved_unlabeled`. Reject overlapping gold before scoring.
+
    A mention whose claim the policy has not settled — the writer's own hedge,
    or a subject the annotator could not identify — is counted per mention under
    `unresolved_annotations` and queued under `writer_uncertainty` or

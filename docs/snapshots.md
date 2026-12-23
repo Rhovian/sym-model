@@ -119,7 +119,7 @@ nothing else. Two protections hold it to that scope, both fail closed:
 - It may **not** introduce a mention neither pass put forward. This keeps a
   wholly agreed note closed, including the common case where both reviewers
   agreed that a span is ignored text rather than a mention — see
-  [three outcomes](annotation.md#three-outcomes-for-every-candidate-span) — so
+  [annotation outcomes](annotation.md#what-a-passage-can-be) — so
   the note carries an agreed empty annotation.
 
 `resolve` also refuses a resolution for a review with nothing to settle. An

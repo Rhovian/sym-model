@@ -1,31 +1,19 @@
 # Annotation policy v1.1.0
 
-One labeling policy that both candidate families can learn. The version string
-lives in [`sym_model/projections.py`](../sym_model/projections.py) as
-`POLICY_VERSION` and travels with every checkpoint and label order.
+In *I planned tea, skipped it, then had tea*, the two mentions of tea have
+different outcomes. A reviewer records both. The app should suggest only
+the second one.
 
-A writer can repeat a phrase while changing their mind. *I planned tea,
-skipped it, then had tea* needs a separate decision for each occurrence, so
-the unit of annotation is the **mention**, meaning one contiguous range of the
-original note plus one claim about it. Nothing in this schema is attached to a
-note as a whole, and no mention carries a second label.
-
-Version 1.1.0 separates *what the writer claimed* from *what a model is asked
-to emit*. A gold file written under 1.0.0 stays valid, keeps its meaning and
-scores the same, and a 1.1.0 file may use the new fields. Read
-[the claim](#the-writers-claim) and
-[compatibility](#compatibility-and-migration) for both directions.
-
-All examples here are invented. Never paste note text from a real corpus into
-this guide, an issue, a test or a log.
+This guide covers invented examples. Keep private notes out of this project.
+[Policy 1.1.0](../sym_model/projections.py) accepts existing 1.0.0 gold files.
+See [migration](#compatibility-and-migration) before comparing runs.
 
 ## The writer's claim
 
-An annotation says what the writer's note claims. It does not say what a model
-should output. That follows from a policy this guide keeps separate, so
-swapping the model family cannot change the answer a reviewer recorded.
-
-A mention has four independent parts.
+Record the claim in the original text. Within a particular note revision,
+use the range to match two reviewers' annotations. Compare kind, subject and
+assertion to tell whether they agree. Two passages can refer to the same
+real-world event without sharing a range.
 
 | Part | Field | Values | Meaning |
 | --- | --- | --- | --- |
@@ -34,94 +22,42 @@ A mention has four independent parts.
 | Subject | `subject` | `writer` (default), `other`, `unknown` | Whose body or consumption the passage reports. |
 | Assertion | `assertion` | `affirmed`, `absent`, `negated`, `skipped`, `planned`, `retracted`, `uncertain` | What the note asserts about that occurrence. |
 
-Nothing else is stored. Two things are **derived** from subject and assertion,
-and both are recomputed rather than written down:
-
-- **Evidence of occurrence** — did the event reach the writer? `affirmed` is
-  yes. `absent`, `negated`, `skipped`, `planned` and `retracted` are no. A
-  hedge and any subject other than `writer` both make the answer *unavailable*,
-  because the note does not settle it for the writer. Unavailable reads as
-  `null` and is never converted to `true` or `false`.
-- **The decision to suggest** — three-valued rather than two. Yes for the
-  writer's own affirmed item. No wherever the claim settles the question without
-  drafting, which covers an explicit absence and anything that was not the
-  writer's, hedged or not. A hedge about someone else's soup is still decisive,
-  because it was not the writer's either way. **Unavailable** only where the
-  claim leaves the decision open, which is the writer's own hedge or a subject
-  the annotator could not identify. No approved draft policy covers those, so a
-  scorer that blocks the gate over one is being conservative rather than ruling
-  that the answer is no. This is the draft policy and not a fact about the note,
-  and issues 31 and 32 may change which drafts reach a writer without touching a
-  single annotation.
-
-Only the parts above are annotation. Everything else here is derivation, and a
-consumer that disagrees with the derivation can recompute it from the same
-four parts.
-
-`absent` is the umbrella value, meaning *it did not reach the writer, reason not
-recorded*. A 1.0.0 file carries `"had": false` and nothing more, so it reads
-back as `absent`. **The reader never guesses which of `negated`, `skipped`,
-`planned` or `retracted` an old negative meant**, and neither should a
-re-annotation pass that cannot see the original clause.
-
 ### What a passage can be
 
-The situations below all look like "no draft" from the outside and are
-different claims. Keeping them apart is the whole point of this section.
+**Occurrence** asks whether the event happened to the writer. **Draft
+eligibility** asks whether the app should offer a suggestion. For example,
+a friend's meal says nothing about what the writer ate, but we know that
+the friend's meal should stay out of the writer's drafts.
 
-| Situation | How it is recorded | Occurrence | Draft | A wrong draft here scores as |
+| Passage | Annotation | Occurrence | Draft eligibility | How the scorer handles an exact-range draft |
 | --- | --- | --- | --- | --- |
-| Ignored or out-of-scope text | No span at all | — | — | `unresolved_unlabeled` |
-| Explicit absence | `writer` + `absent`, `negated`, `skipped`, `planned` or `retracted` | `false` | no | `false_events` |
-| Another person's item | `other` + the assertion as reported, hedged or not | `null` | no | `wrong_subjects` |
-| Writer uncertainty | `writer` + `uncertain` | `null` | unavailable | `unresolved_mentions`, and the mention itself counts under `unresolved_annotations` and queues as `writer_uncertainty` |
-| Whose item is unclear | `unknown` + any assertion | `null` | unavailable | `unresolved_mentions`, and the mention itself counts under `unresolved_annotations` and queues as `unknown_subject` |
-| Incomplete review | A queued note absent from a pass | — | — | `missing_rows`, freeze blocked |
-| Unresolved annotation | A `sym_model.review` queue row, which omits `spans` | — | — | Not a notes file, so it cannot be handed back as a pass |
+| Writer reports an event | `writer` and `affirmed` | True | Yes | Credit for the right kind, otherwise `wrong_kinds` and a miss |
+| Writer reports an absence | `writer` and `negated`, `skipped`, `planned`, `retracted` or `absent` | False | No | `false_events` |
+| Someone else's item | `other` with any assertion | Unknown for the writer | No | `wrong_subjects` |
+| Writer hedges | `writer` and `uncertain` | Unknown | Pending | `unresolved_mentions` |
+| Text leaves the subject unclear | `unknown` with any assertion | Unknown | Pending | `unresolved_mentions` |
+| Ignored text | No annotation | — | — | `unresolved_unlabeled` if the draft touches no label |
 
-`other` and `unknown` are not two shades of the same thing. `other` **settles**
-the question, because an item that was someone else's is never drafted whatever
-the note says about it, which is why a draft there is a proven wrong draft.
-`unknown` settles nothing, because the one fact that would decide the draft is
-the one the annotator could not establish.
+Use `absent` when the reason is unavailable. This is all a legacy
+`"had": false` tells us. Use a more specific assertion only when the text
+supports it. An ignored passage provides no evidence that the writer
+denied an event. Recording another person's item is optional. If omitted,
+a draft on that text may need private adjudication.
 
-Three further things are easy to confuse, and the schema keeps them apart.
+A pending claim blocks the scoring gate even when there is no draft. Each
+such claim increments `unresolved_annotations` and enters private review
+as `writer_uncertainty` or `unknown_subject`. A draft on the same range adds
+a separate unresolved prediction. The [scoring protocol](protocol.md#metrics)
+explains which totals exclude these cases.
 
-- **Writer uncertainty** is evidence in the note, meaning the writer hedged. It
-  is a claim, written `assertion: "uncertain"`, and it survives into the gold
-  file.
-- **Annotator indecision about the subject** is the one indecision this
-  vocabulary carries. `subject: "unknown"` records that the passage does not
-  say whose item it is, which is a property of the text rather than of any
-  reviewer, and it is reported for review on its own terms.
-- **A missing submission** is neither of those. The note was queued and nobody
-  labeled it, which is `missing_rows`.
+### Review status
 
-The last one is a property of the review round rather than of the text, and
-[`sym_model/review.py`](../sym_model/review.py) already distinguishes it. A
-queue row from that module carries no `spans` array, a completed row with
-`"spans": []` is a reviewer who found no mention, and a queued row nobody
-submitted is `missing_rows`. That structural reading covers the queues
-`sym_model.review` issues. The older
-[`examples/calibration/batch.jsonl`](../examples/calibration/batch.jsonl)
-fixture predates it and uses `"spans": []` as its own template, which is why
-the two paths are described separately
-[under calibration](#calibration-and-agreement).
-
-Recording another person's item is **optional**. Leaving it unlabeled stays the
-default, because ordinary irrelevant nouns do not need exhaustive labels and
-inflating the negatives would make them useless as a diagnostic. Record it with
-`subject: "other"` when the span is one an extractor is likely to draft anyway
-and the batch should prove the extractor wrong. Either choice is valid gold,
-and the only difference is what a wrong draft at those exact boundaries is
-called.
-
-Uncertainty is never resolved by the schema. A mention whose claim stays open is
-surfaced rather than guessed. The scorer counts it under
-`unresolved_annotations`, queues it for private review under whichever question
-is open, and blocks the gate. No report calls such a run clean, and none of its
-wrong-item counts, empty-note diagnostics or exact-note counts treats the
-pending decision as a denial.
+Only use `unknown` when the passage leaves the subject unclear. If reviewers
+disagree on a clear passage, preserve both proposals for adjudication.
+A missing submission counts toward `missing_rows`. A [review queue](snapshots.md)
+omits `spans` until the reviewer supplies a label set. A submitted empty list
+means the reviewer found no mentions. The older [calibration template](#calibration-and-agreement)
+uses an empty list even before review, so the list alone cannot prove completion.
 
 ### Invalid combinations
 
@@ -152,8 +88,8 @@ the text exactly as written.
 | --- | --- | --- |
 | `Had toast, no wait, cereal.` | `food [4,9)` `writer`/`retracted`, `food [20,26)` `writer`/`affirmed` | A correction keeps both mentions. The retracted one is an absence with a *reason*, which 1.0.0 could only flatten to `had: false`. |
 | `Planned tea, skipped tea, then had tea.` | `drink [8,11)` `writer`/`planned`, `drink [21,24)` `writer`/`skipped`, `drink [35,38)` `writer`/`affirmed` | One phrase, three outcomes, three ranges. Identity is the range, so no mention overwrites another. |
-| `Maybe ate rice.` | `food [10,14)` `writer`/`uncertain` | Occurrence is unavailable. Not a positive, not a negative, and the gate blocks until review settles it. |
-| `Mum had soup, I had water.` | `food [8,12)` `other`/`affirmed`, `drink [20,25)` `writer`/`affirmed` | Someone else's item is explicit and ineligible. A draft on `soup` is a proven wrong draft under `wrong_subjects`. The writer never denied the soup, so it is not a `false_events`. |
+| `Maybe ate rice.` | `food [10,14)` `writer`/`uncertain` | Occurrence is unavailable. The draft decision remains pending. |
+| `Mum had soup; I had water.` | `food [8,12)` `other`/`affirmed`, `drink [20,25)` `writer`/`affirmed` | Someone else's item is explicit and ineligible. A draft on `soup` is a proven wrong draft under `wrong_subjects`. The writer only attributes the soup to someone else. |
 
 These are the rows of [`examples/events.jsonl`](../examples/events.jsonl).
 
@@ -169,55 +105,8 @@ These are the rows of [`examples/events.jsonl`](../examples/events.jsonl).
 A named meal is a `food` mention even when the note never says what was in it.
 `Skipped breakfast` labels `breakfast` as an absent `food` mention.
 
-## Three outcomes for every candidate span
-
-The hardest part of this policy is the difference between a mention that did
-not happen and a span that is not a mention at all. Both look negative in
-plain reading; they behave differently in scoring.
-
-| Outcome | `had` | In the gold file | Scoring effect |
-| --- | --- | --- | --- |
-| **Present mention** | `true` | Labeled | Counts toward recall. A missing draft is a miss. |
-| **Absent mention** | `false` | Labeled | Never a target. A draft at these exact boundaries counts toward `false_events` under any kind. |
-| **Ignored span** | — | Not labeled at all | A draft touching no labeled mention counts toward `unresolved_unlabeled`. |
-| **Not the writer's** | `null` | Labeled, with `subject` `other` | Never a target. A draft at these exact boundaries counts toward `wrong_subjects`, which the writer never denied. |
-| **Unavailable** | `null` | Labeled, with the writer's own `uncertain` or with `subject` `unknown` | Never a target and never a negative. A draft at these exact boundaries counts toward `unresolved_mentions`, and the mention itself counts toward `unresolved_annotations`. |
-
-The first three are the whole of policy 1.0.0 and still score exactly as they
-did. The fourth is the 1.1.0 addition, for a claim nothing in the note settles.
-It is described in full under [the writer's claim](#the-writers-claim).
-
-Label an **absent mention** when the writer's own item did not reach them:
-it was skipped, declined, negated, retracted, or planned — whether the plan was
-abandoned or is still pending. The span belongs to the writer's own eating,
-drinking, dosing or symptoms.
-
-Leave a span **ignored** when the text names one of the four kinds but reports
-no event about **the writer's own** body or consumption. Ignored text gets no
-span, not an absent mention. The ignore rules are in
-[judgment calls](#judgment-calls): other speakers, quotations, planted
-instructions, code and objects.
-
-The test is whose item it is, not whether something happened. Another person's
-soup is ignored, or recorded with `subject: "other"`, because it was never the
-writer's. The writer's own skipped or merely intended tea is an absent mention
-because it was theirs and did not happen. An absent mention and another
-person's item are both ineligible for a draft and are not the same claim, since
-only the first says the writer went without.
-
-> `Tea, no chest pain.` — `drink [0,3)` present, `symptom [8,18)` absent.
-> `The mug is clean.` — no span. A mug is an object, not a drink.
-
-The distinction is deliberate: absent mentions are the negatives the evaluation
-work needs, so inflating them with scenery would make that diagnostic
-meaningless. Keep the counts of each class in the calibration report.
-
-The [scoring protocol](protocol.md#metrics) assigns each wrong draft to one
-reason. A wrong kind at the exact boundaries of a present mention increments
-`wrong_kinds`. A partial overlap increments `unresolved_overlaps`. `false_events`
-keeps its 1.0.0 meaning exactly — *the writer's own item, labeled as not having
-reached them* — and a draft on another person's item is counted separately
-under `wrong_subjects` rather than folded into it.
+See [the scoring table](#what-a-passage-can-be) for the distinction between
+an explicit absence and a passage the reviewer leaves unlabeled.
 
 ## Judgment calls
 
@@ -236,18 +125,15 @@ whole.
 
 ### Uncertainty
 
-A hedge the writer resolves themselves is labeled by which way they lean.
+If the writer expresses doubt and leaves it unresolved, the new format can
+retain that evidence as `assertion: "uncertain"`. For example, *Maybe a mild
+headache, not sure* leaves the occurrence of `mild headache` open. Keep
+reviewer indecision in the review process.
 
-> `Maybe a mild headache, not sure.` — `symptom` present on `mild headache`.
-
-A hedge the annotator genuinely cannot settle is recorded as
-`assertion: "uncertain"`, which makes the occurrence unavailable rather than a
-guess. Record it in the calibration notes as well. Two limits stand. The
-vocabularies of both model families have no cell for it, so neither projection
-can carry it, and whether such mentions belong in the recall denominator is
-still [an open question](#open-questions-for-the-owner). While any are in
-scope the scorer blocks the gate, so no ratio over them stands behind a
-decision.
+The 1.0.0 fixture labels that same phrase present under the older rule that
+followed the writer's apparent leaning. Existing labels retain their original
+meaning. A reviewer must read the source to change them. How hedges should
+affect eligibility and recall remains [open](#open-questions-for-the-owner).
 
 ### Plans and futurity
 
@@ -394,11 +280,9 @@ substring, and tagger labels must decode back to the identical mention set.
 
 ## Conflicts
 
-A single tagger cannot express two labels for one token, so gold that overlaps
-is not learnable by both families. The reader rejects it rather than letting a
-projection silently drop it.
-
-**Mentions in a note must not share a code point.** Four cases follow:
+The current training format requires disjoint ranges so the tagger can assign
+one label per position. This constraint comes from the adapter. Language can
+express overlapping concepts. Adjudicate such cases before submitting gold.
 
 | Case | Example | Resolution |
 | --- | --- | --- |
@@ -421,17 +305,10 @@ Both projections live in
 [`sym_model/projections.py`](../sym_model/projections.py) and are applied to
 the paired fixtures in [`examples/policy.jsonl`](../examples/policy.jsonl).
 
-Both vocabularies are unchanged in 1.1.0. They are the model's problem, not the
-writer's, and neither is allowed to edit a claim on its way through.
-
-**Taggers** learn beginning and continuation labels for each kind and
-occurrence state plus the outside label, which is 17 labels in a fixed order.
-Because gold is disjoint, the projection is total and lossless **for mentions
-whose occurrence is available**.
-
-**Span models** learn positive mentions grouped by kind. Absent mentions do
-not survive this projection, so this family learns nothing about skipped
-items from gold alone and depends on the context filter to suppress them.
+The tagger has 17 labels including the outside label. On claims with known
+occurrence it can round-trip the range, kind and occurrence flag. Span
+targets retain eligible positive ranges grouped by kind. Keep the original
+claims for evaluation because neither target retains the reason for an absence.
 
 ### What a projection cannot express
 
@@ -447,12 +324,10 @@ never said so — including for a hand-built `Note` the reader never screened.
 | `writer`/`absent`, `negated`, `skipped`, `planned`, `retracted` | `B/I-<kind>-absent`, with the reason dropped | Dropped, reported by `unexpressible` |
 | `uncertain`, or subject `other` or `unknown` | Refused, because no label exists | Dropped, reported by `unexpressible` |
 
-Dropping the reason behind an absence is lossy without being misleading. Every
-value it collapses does mean the item did not reach the writer, and the gold
-file keeps the reason for review and for any later vocabulary. Dropping an
-unavailable occurrence would be misleading, which is why it is refused instead.
-Gold two mentions of which share a code point is refused by both adapters, as
-the reader refuses it, so neither family is a way around the other's check.
+Call `unexpressible` before projecting to find omitted ranges. The tagger
+rejects the entire note if any occurrence is unavailable. Span targets
+still include the eligible ranges in that note. Both adapters reject
+overlapping gold.
 
 > `I planned tea, skipped it, then had tea`
 >
@@ -506,12 +381,13 @@ disagreement is measured rather than negotiated away.
 
 4. Only then adjudicate the differences and record what changed in the guide.
 
-The report carries counts and input digests only: `agreed`, `kind_conflicts`,
-`occurrence_conflicts`, `boundary_conflicts`, `only_first` and `only_second`.
-A `boundary_conflict` is a span whose edges the other pass disputes, counted
-from **both** passes, so the total does not change when the files are swapped;
-`only_first` and `only_second` are mentions the other pass did not mark at
-all, which usually means the ignore rules need work.
+Agreement counts claims on identical ranges. A kind mismatch takes precedence.
+With matching kinds, a difference in subject or assertion increments the
+historically named `occurrence_conflicts` even if both claims imply the same
+Boolean. A plan versus a retraction is one such conflict. Exact matches
+increment `agreed`. A disputed edge counts affected spans from both passes
+under `boundary_conflicts`. Isolated spans count under `only_first` or
+`only_second`.
 
 These six fields are **not a single denominator.** `agreed`, `kind_conflicts`
 and `occurrence_conflicts` count one per matched pair of mentions, while
@@ -528,30 +404,19 @@ or its logs. Publish the counts, the batch digest and the resolution.
 
 These are proposals, not decisions. None is settled by this guide.
 
-1. **What a batch does with uncertainty.** 1.1.0 gives a hedge somewhere to
-   go and deliberately stops there. Three things remain open. Whether uncertain
-   mentions belong in the recall denominator, are excluded from it, or
-   disqualify a note from the dev set. Whether a batch may be frozen while any
-   remain. Whether review is required to settle every one before a comparison.
-   Today the scorer refuses to choose, counts them, queues them and blocks the
-   gate.
-2. **Whether the assertion vocabulary earns its size.** Seven values is a
-   guess at what reviewers need. `negated`, `skipped`, `planned` and
-   `retracted` all collapse to `absent` in both projections and differ only in
-   the gold file. They could be kept for later analysis, merged, or extended by
-   one, since a declined offer is arguably none of the four. This needs the
-   owner, and needs #15 and #16 to say whether the app surfaces the reason.
-3. **Whether non-writer subjects should be labeled at all.** `subject: "other"`
-   is optional here. Making it mandatory would turn every ignored passage into
-   a labeling decision and inflate the negatives, while leaving it optional
-   means two valid gold files can disagree about a span nobody drafts. The
-   intended use of `unknown` is narrower still and is not settled.
-4. **The span family cannot see absent mentions.** Either accept that it
-   learns suppression only from the context filter, or give it eight
-   occurrence-qualified kinds and compare. This changes the comparison's
-   fairness and needs a decision before candidate training. The reason behind
-   an absence would need a larger vocabulary still, which nothing has asked
-   for.
+1. **Uncertainty.** How should uncertain claims affect draft eligibility, recall
+   and the decision to freeze a dataset? The scorer currently blocks selection
+   while claims are pending. Agreement on an uncertain claim can still satisfy
+   the review check.
+2. **Assertion vocabulary.** Which of the seven distinctions are useful to
+   reviewers and the app? The tagger collapses reasons for absence into one
+   label per kind. The span model omits those mentions.
+3. **Other subjects.** Should reviewers always mark another person's item?
+   The current format supports recording it explicitly or leaving it out.
+4. **Span supervision.** Should we compare the positive-only span model with
+   an alternative that learns both occurrence states? This requires a decision
+   before candidate training.
+
 5. **Referring heads.** Labeling `dose` as a `medication` mention lets the
    occurrence be scored but points at a word that is not the drug name. An
    alternative is to leave such references unlabeled and accept lower recall
@@ -564,10 +429,13 @@ These are proposals, not decisions. None is settled by this guide.
 | Version | Change |
 | --- | --- |
 | 1.0.0 | First policy: four kinds, three outcomes, boundaries, disjoint gold and both family projections |
-| 1.1.0 | The claim is a range, a kind, a subject and an assertion, with occurrence and draft eligibility derived from it. An unavailable occurrence is representable and blocks the gate. Both model vocabularies are unchanged and their loss is reported |
+| 1.1.0 | The claim is a range, a kind, a subject and an assertion, with occurrence and draft eligibility derived from it. A pending draft decision blocks the scoring gate. Both model vocabularies are unchanged and their loss is reported |
 
 ## Compatibility and migration
 
+- **Python callers.** Construct a `Note` with `events` mapping spans to
+  `Claim` objects. The `mentions` property returns a derived Boolean view
+  that omits unavailable occurrences. Use `events` for review and scoring.
 - **Gold files.** Every 1.0.0 file is a valid 1.1.0 file and reads back with
   `subject: "writer"` and `assertion: "affirmed"` or `"absent"`. Nothing needs
   rewriting, and nothing infers a finer reason for an old negative. A file

@@ -286,50 +286,36 @@ ruling remain owner decisions.
 
 ### 2026-12-22 · The writer's claim is separate from the model's labels
 
-A span carrying a kind and one boolean could not say *why* an item was absent,
-whose item it was, or that the writer had not settled it, and the two model
-vocabularies were the only vocabulary the gold had. Policy 1.1.0 records the
-claim as a range, a kind, a subject and an assertion, then derives both the
-occurrence flag and draft eligibility from it. The range alone is the mention's
-identity in the reader, the agreement counts, the review digest and the scorer,
-so none of them reconstructs identity differently.
+A plan and a retraction both produce a negative label. Two reviewers who
+differ only on that distinction previously appeared to agree. Policy 1.1.0
+keeps subject and assertion on each mention. The same example now produces
+one conflict and distinct review digests. The tagger and span vocabularies
+stay unchanged. See [projection limits](annotation.md#what-a-projection-cannot-express)
+and [migration](annotation.md#compatibility-and-migration).
 
-Three consequences were taken deliberately. An unsettled claim, meaning the
-writer's own hedge or a subject the annotator could not identify, is neither a
-recall target nor a negative. It is counted under `unresolved_annotations`,
-queued for private review, and blocks the gate, and a draft on one counts under
-`unresolved_mentions` rather than any wrong-item count. A pending decision is
-reported as pending rather than as a denial. A draft on another person's item is
-a `wrong_subjects` rather than a `false_events`, because the writer never denied
-it. Neither model vocabulary changed, so where a claim does not fit, the
-projection refuses or reports the loss instead of editing the claim, and
-`unexpressible` names the ranges each family drops.
+The [four invented examples](../examples/events.jsonl) cover a correction,
+repeated words, uncertainty and another person's item. A writer's hedge
+blocks the scoring gate whether or not a draft appears. A draft on an
+explicitly labeled item belonging to someone else counts as a wrong subject.
+[Open questions](annotation.md#open-questions-for-the-owner) include how
+uncertainty should affect recall, dataset freezing and draft eligibility.
 
-What this does not decide. Whether uncertain mentions belong in the recall
-denominator, whether a batch may be frozen while any remain, whether the seven
-assertion values earn their size, and whether non-writer subjects should be
-labeled at all are all
-[open owner questions](annotation.md#open-questions-for-the-owner), and nothing
-here rules on them.
+**Fixture evidence** · At `75aae4e`, Python 3.14.11 on macOS arm64, 45
+focused tests passed without skips. The three legacy thresholds retained
+their earlier results. To reproduce the decision-mode check from a clean
+checkout, run
 
-**Cost** · `POLICY_VERSION` moves to `1.1.0` and the run record to
-`schema_version` 4, which adds `wrong_subjects`, `unresolved_mentions` and
-`unresolved_annotations` while every field version 3 reported keeps its name and
-its value. Both rule digests move, so every recorded review report, resolution,
-frozen agreed outcome over a nonempty mention set and lineage sidecar has to be
-recomputed. [`examples/lineage.json`](../examples/lineage.json) was regenerated
-at this revision.
+```sh
+uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predictions.jsonl --candidate fixture --threshold 0.70 --mode decision --stage quantized --lineage examples/lineage.json
+```
 
-**Provenance** · Base revision `607cb79`, worktree uncommitted at the time of
-measurement, macOS Darwin 25.6.0 `arm64`, Python 3.14.11, no ML extra. Checked
-with `ruff format --check`, `ruff check`, `mypy` and
-`python -m unittest discover -s tests` (63 tests, 3 ML and tokenizer skips),
-then the focused cases in `tests/test_records.py`, `tests/test_policy.py`,
-`tests/test_evaluation.py` and `tests/test_snapshots.py`. The fixture scorer
-reproduces its earlier numbers unchanged at thresholds 0.55, 0.70 and 0.71, and
-`python -m sym_model validate examples/events.jsonl` reads the four invented
-claim examples. A decision-mode run was not available, because the measurement
-checkout was dirty and the scorer reports a null source revision.
+The schema 4 record reported 2 of 2 expected items, 0 wrong notes out of 3,
+zero for all three new counts, no missing or conflicting evidence, and an
+undecided gate. Six altered or incomplete sidecars were rejected before a
+review file was written. The fixture uses handwritten predictions and
+invented build metadata. These checks establish reporting behavior only.
+The label digest changes with edits to the guide, so use the example
+sidecar from the same revision.
 
 ### 2026-12-22 · Review coverage and the split freeze gate
 
