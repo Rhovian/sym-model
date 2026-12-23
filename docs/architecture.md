@@ -26,6 +26,8 @@ Held-out evaluation runs separately, after the primary build is frozen.
 | [Record reader](../sym_model/records.py) | Validate labels, check IDs and drop malformed model spans |
 | [Label projections](../sym_model/projections.py) | Map the [annotation policy](annotation.md) to span targets and tagger labels |
 | [Calibration](../sym_model/calibration.py) | Measure agreement between independent annotation passes |
+| [Review](../sym_model/review.py) | Issue seeded queues and reconcile two independent passes |
+| [Freeze](../sym_model/freeze.py) | Gate on review and the duplicate audit, then write the split manifest |
 | [Windows](../sym_model/windows.py) | Split sentences, budget tokens, map offsets back and merge duplicates |
 | [Tokenizers](../sym_model/tokenization.py) | Prepare pinned assets and check offsets offline against them |
 | [Scorer](../sym_model/evaluation.py) | Filter, match spans, classify each error and queue it for private review |

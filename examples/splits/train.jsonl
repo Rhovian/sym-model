@@ -1,0 +1,10 @@
+{"id": "t01", "category": "mixed", "text": "Tea and toast.", "spans": [{"kind": "drink", "start": 0, "end": 3, "had": true}, {"kind": "food", "start": 8, "end": 13, "had": true}]}
+{"id": "t02", "category": "empty", "text": "Skipped breakfast again.", "spans": [{"kind": "food", "start": 8, "end": 17, "had": false}]}
+{"id": "t03", "category": "mixed", "text": "Mild headache after lunch.", "spans": [{"kind": "symptom", "start": 0, "end": 13, "had": true}, {"kind": "food", "start": 20, "end": 25, "had": true}]}
+{"id": "t04", "category": "mixed", "text": "Took paracetamol, no coffee.", "spans": [{"kind": "medication", "start": 5, "end": 16, "had": true}, {"kind": "drink", "start": 21, "end": 27, "had": false}]}
+{"id": "t05", "category": "mixed", "text": "Green tea, no toast.", "spans": [{"kind": "drink", "start": 0, "end": 9, "had": true}, {"kind": "food", "start": 14, "end": 19, "had": false}]}
+{"id": "t06", "category": "single", "text": "Mum had soup; I only had water.", "spans": [{"kind": "drink", "start": 25, "end": 30, "had": true}]}
+{"id": "t07", "category": "mixed", "text": "Two glasses of water and a plain bagel.", "spans": [{"kind": "drink", "start": 15, "end": 20, "had": true}, {"kind": "food", "start": 33, "end": 38, "had": true}]}
+{"id": "t08", "category": "mixed", "text": "I planned tea, skipped it, then had tea", "spans": [{"kind": "drink", "start": 10, "end": 13, "had": false}, {"kind": "drink", "start": 36, "end": 39, "had": true}]}
+{"id": "t09", "category": "empty", "text": "The mug is clean.", "spans": []}
+{"id": "t10", "category": "ramble", "text": "Long day. Skipped breakfast, then a late sandwich and two glasses of water. No ibuprofen, I did not need it.", "spans": [{"kind": "food", "start": 18, "end": 27, "had": false}, {"kind": "food", "start": 41, "end": 49, "had": true}, {"kind": "drink", "start": 69, "end": 74, "had": true}, {"kind": "medication", "start": 79, "end": 88, "had": false}]}

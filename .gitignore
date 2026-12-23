@@ -51,3 +51,7 @@ wandb/
 !/examples/audit/train.jsonl
 !/examples/audit/dev.jsonl
 !/examples/audit/groups.jsonl
+!/examples/splits/train.jsonl
+!/examples/splits/dev.jsonl
+!/examples/splits/test.jsonl
+!/examples/splits/groups.jsonl
