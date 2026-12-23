@@ -4,6 +4,9 @@ The current checkout can validate invented notes, score supplied predictions
 and exercise a tiny CPU classifier. The linked issues define the next work
 and its acceptance tests. No candidate has been selected.
 
+The [annotation policy](docs/annotation.md) defines the labels this work
+assumes and how they project onto both model families.
+
 | Work | Start when | Evidence to keep |
 | --- | --- | --- |
 | [1 · Audit duplicates](https://github.com/Rhovian/sym-model/issues/1) | Now, with fixtures | Overlap definition, boundary tests and audit counts |

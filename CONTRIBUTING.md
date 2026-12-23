@@ -23,11 +23,13 @@ suite. CI also runs the CPU check with those libraries installed.
 uv sync --locked --extra ml --no-build
 uv pip check
 uv run --locked --extra ml python -m sym_model.smoke
+uv run --locked --extra ml python -m unittest discover -s tests -v
 ```
 
 The smoke check exercises the trainer imports, seed, one synthetic token
 classification step and exported logits. A passing miniature graph says
-nothing about the accuracy or deployability of a trained candidate.
+nothing about the accuracy or deployability of a trained candidate. Rerunning
+the suite with the extra installed also covers the checks that skip without it.
 
 ## Changes that affect results
 
@@ -35,6 +37,10 @@ nothing about the accuracy or deployability of a trained candidate.
   `uv.lock`. Verify CPU wheel availability and run the smoke check.
 - Pair model weights and tokenizer revisions in `models.lock.toml`. Update
   tests and document any change to labels, decoding, offsets or filters.
+  Tokenizer assets come from `python -m sym_model prepare`, the only networked
+  step. Keep `python -m sym_model tokenizers` offline and out of the default
+  suite, and follow [the window contract](docs/tokenization.md). After
+  preparing, run the opt-in check with `SYM_TOKENIZER_CHECK=1`.
 - Keep the default test suite offline. Put temporary inputs in test-specific
   directories. Keep generated corpora in ignored `data/`, local reports in
   `runs/` and model outputs in `artifacts/`.

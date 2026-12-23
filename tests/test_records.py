@@ -62,8 +62,25 @@ class NotesTest(unittest.TestCase):
                 read_notes(note("Tea PRIVATE", span))
             self.assertNotIn("PRIVATE", str(error.exception))
             self.assertIn("line 1, spans[0]", str(error.exception))
-        with self.assertRaises(RecordError):
-            read_notes(note("Tea", TEA, TEA | {"had": False}))
+
+    def test_unrepresentable_gold_is_rejected(self) -> None:
+        # Crossing spans are neither equal nor contained, so containment alone is not enough.
+        crossing = "chest pain medication"
+        conflicts = {
+            "same offsets, kind": ("Tea", [TEA, TEA | {"kind": "food"}]),
+            "nested compound": (
+                "Green tea, no toast.",
+                [dict(TEA, end=9), dict(TEA, start=6, end=9)],
+            ),
+            "crossing": (
+                crossing,
+                [dict(TEA, kind="symptom", end=10), dict(TEA, kind="medication", start=6, end=21)],
+            ),
+        }
+        for name, (text, spans) in conflicts.items():
+            with self.subTest(name=name), self.assertRaises(RecordError) as error:
+                read_notes(note(text, *spans))
+            self.assertEqual(str(error.exception), "line 1, spans[1]: overlapping mention")
 
     def test_invalid_predictions_are_dropped(self) -> None:
         valid = TEA | {"score": 0.8}

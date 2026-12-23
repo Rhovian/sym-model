@@ -34,7 +34,8 @@ class Prediction:
     score: float
 
 
-def _word(char: str) -> bool:
+def word(char: str) -> bool:
+    """A character a mention may begin or end on. Shared with the window code."""
     return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
 
 
@@ -49,9 +50,9 @@ def _span(raw: object, text: str, *, scored: bool) -> tuple[Span, bool]:
         raise RecordError("invalid kind or had")
     if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
         raise RecordError("invalid start or end")
-    if not _word(text[start]) or not _word(text[end - 1]):
+    if not word(text[start]) or not word(text[end - 1]):
         raise RecordError("span must start and end on word characters")
-    if (start and _word(text[start - 1])) or (end < len(text) and _word(text[end])):
+    if (start and word(text[start - 1])) or (end < len(text) and word(text[end])):
         raise RecordError("span splits a word")
     return Span(kind, start, end), had
 
@@ -101,8 +102,9 @@ def read_notes(data: bytes) -> dict[str, Note]:
                 span, had = _span(raw, text, scored=False)
             except RecordError as exc:
                 raise RecordError(f"line {line}, spans[{index}]: {exc}") from None
-            if span in mentions:
-                raise RecordError(f"line {line}, spans[{index}]: repeated mention")
+            # Repeated, nested, crossing and same-offset mentions are unrepresentable gold.
+            if any(span.start < other.end and other.start < span.end for other in mentions):
+                raise RecordError(f"line {line}, spans[{index}]: overlapping mention")
             mentions[span] = had
         notes[key] = Note(category, text, mentions)
     return notes

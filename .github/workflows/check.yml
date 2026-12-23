@@ -39,3 +39,5 @@ jobs:
       - run: uv sync --locked --extra ml --no-build
       - run: uv pip check
       - run: uv run --locked --extra ml python -m sym_model.smoke
+      # Regenerates the screening coverage figures, which skip without the extra.
+      - run: uv run --locked --extra ml python -m unittest discover -s tests -v
