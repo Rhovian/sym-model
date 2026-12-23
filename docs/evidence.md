@@ -39,6 +39,46 @@ one with nothing to review. The bar itself is open: the owner decides whether a
 proven false event blocks selection. Accuracy targets still need owner
 approval, so the scorer has no pass value at all.
 
+### 2026-12-22 · Containment over the smaller note, with lineage required for a freeze
+
+**Status and scope** · Invented fixtures for
+[issue 1](https://github.com/Rhovian/sym-model/issues/1). No corpus, held-out
+file or dataset production was involved, so nothing here measures leakage in
+real data.
+
+**Provenance** · Branch `1-audit-duplicates`, based on `2ead3d7`; the audit is
+uncommitted, so `2ead3d7` alone does not reproduce these commands and the audit
+reports a null source revision until the branch is committed clean. Run
+`python -m sym_model.audit` against the files under `examples/audit/`, Python
+3.14.11 offline. Commands and the full rule table are in
+[the duplicate audit](duplicates.md).
+
+**Decision** · Five-word shingles, as the issue requires. The denominator is the
+smaller of the two notes' distinct shingle counts rather than the Jaccard union,
+because leakage means a held-out note reappearing inside a training note and
+containment stays 1.0 however much extra wording surrounds it. The inclusive
+0.50 boundary is covered below, at and above. Notes under five words carry no
+shingle and leak only on exact normalized text. Repetitive notes keep their
+collapsed distinct set, so the rule is not uniformly conservative: on two notes
+sharing a long repeated run with differing tails, measured distinct containment
+is 0.500 where occurrence-weighted containment is 0.833. Repetitive notes are
+compared and counted rather than excluded, and whether to weight occurrences
+stays an owner choice. The audit is a standalone entry point, leaving the shared scorer CLI
+to [#23](https://github.com/Rhovian/sym-model/issues/23).
+
+**Gaps** · Overlap cannot see paraphrase. An attestation therefore requires a
+declared grouping file for minimal pairs, template families and generator
+lineage from [#18](https://github.com/Rhovian/sym-model/issues/18). That file
+carries one row per membership rather than per note, so every relation on a note
+is retained and each crossing relation is reported separately; precomputed
+connected components were rejected as the default because merging a template
+family with an author lineage hides which boundary was breached. The audit
+reports `ungrouped_notes` so [#2](https://github.com/Rhovian/sym-model/issues/2)
+can block an incompletely evidenced freeze. The normalization, denominator and
+degenerate-note rules are working assumptions awaiting owner confirmation; the
+comparison is quadratic in notes per split pair, which fixtures do not test at
+corpus scale.
+
 ### 2026-12-21 · Screened three compact challengers, admitted one
 
 **Status and scope** · Configuration audit and offline measurement for

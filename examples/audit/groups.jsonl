@@ -1,0 +1,10 @@
+{"id":"train-1","group":"template:breakfast"}
+{"id":"train-1","group":"author:wren"}
+{"id":"train-2","group":"pair:ginger-tea"}
+{"id":"train-2","group":"author:wren"}
+{"id":"train-3","group":"template:empty"}
+{"id":"train-3","group":"author:wren"}
+{"id":"dev-1","group":"template:plain-rice"}
+{"id":"dev-1","group":"author:lark"}
+{"id":"dev-2","group":"template:sleep"}
+{"id":"dev-2","group":"author:lark"}
