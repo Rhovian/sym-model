@@ -134,13 +134,19 @@ class CommandTest(unittest.TestCase):
 
             # Defect: a non-finite or oversized literal escaping as a traceback.
             malformed = work / "bad.json"
-            for bad in ('{"epochs": [{"epoch": 1, "dev_loss": NaN}]}', '{"a": 1e400}'):
-                malformed.unlink(missing_ok=True)
+            # None of these can be digested, and a deeply nested array is not an
+            # object either, so each is refused with a safe diagnostic.
+            for bad in (
+                '{"epochs": [{"epoch": 1, "dev_loss": NaN}]}',
+                '{"a": 1e400}',
+                "[" * 200_000 + "]" * 200_000,
+            ):
                 malformed.write_text(bad)
                 done = score(*inputs, "0.5", "--lineage", str(malformed), cwd=work)
                 self.assertNotEqual(done.returncode, 0)
-                self.assertIn("expected finite JSON", done.stderr)
+                self.assertRegex(done.stderr, r"error: expected ")
                 self.assertNotIn("Traceback", done.stderr)
+                self.assertNotIn("RecursionError", done.stderr)
 
             # Defect: the sidecar's bound fields unchecked at the real binding.
             # This evidence describes the example files, not these inputs.
@@ -148,6 +154,31 @@ class CommandTest(unittest.TestCase):
             wrong = score(*inputs, "0.5", "--mode", "decision", *declared, cwd=work)
             for field in ("run.outputs.predictions", "run.data_manifest.notes"):
                 self.assertIn(field, wrong.stderr)
+            # Defect: dropping either rule binding at the real command. The
+            # fixture sidecar agrees with the current rules, so only a stale
+            # declaration scored against them shows this.
+            stale = json.loads((ROOT / "examples/lineage.json").read_text())
+            for rule in ("rule_set", "label_schema"):
+                stale["rules"] = {**stale["rules"], rule: "e" * 64}
+                (work / "stale.json").write_text(json.dumps(stale))
+                refused = cli(
+                    "evaluate",
+                    *EXAMPLES,
+                    "--threshold",
+                    "0.70",
+                    "--candidate",
+                    "fixture",
+                    "--mode",
+                    "decision",
+                    "--stage",
+                    "quantized",
+                    "--lineage",
+                    str(work / "stale.json"),
+                    cwd=ROOT,
+                )
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(f"run.rules.{rule}", refused.stderr)
+
             # Defect: the pinned candidate revision unchecked at the real binding.
             other = cli(
                 "evaluate",

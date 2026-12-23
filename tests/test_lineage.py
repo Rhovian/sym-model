@@ -9,6 +9,7 @@ from sym_model.lineage import (
     RECORD_FIELDS,
     REPLICATE_SEEDS,
     SCHEMA_VERSION,
+    SUBFIELDS,
     canonical,
     changed,
     conflicts,
@@ -68,6 +69,33 @@ def sidecar(**changes: object) -> dict[str, object]:
         "outputs": {"predictions": HEX},
     }
     return {**run, **changes}
+
+
+RECORD: dict[str, object] = {
+    "schema_version": SCHEMA_VERSION,
+    "created_at": "2026-12-23T00:00:00+00:00",
+    "source_revision": REV,
+    "python": "3.14.11",
+    "platform": "Darwin",
+    "machine": "arm64",
+    "project_seed": SEED,
+    "candidate": "microsoft/deberta-v3-base",
+    "base_revision": REV,
+    "threshold": 0.7,
+    "dropped_invalid_predictions": 0,
+    "sha256": dict.fromkeys(SUBFIELDS["sha256"], HEX),
+    "lineage": {
+        **dict.fromkeys(("label_schema", "rule_set"), HEX),
+        "mode": "decision",
+        "stage": "quantized",
+        "post_processing": POST_PROCESSING,
+        "run": {"sha256": HEX},
+        "missing": [],
+        "conflicts": [],
+    },
+    "metrics": {"notes": 3, "recall": 1.0, "gate": "undecided"},
+    "fingerprint": HEX,
+}
 
 
 def report(**fields: object) -> dict[str, object]:
@@ -184,7 +212,12 @@ class ProvenanceTest(unittest.TestCase):
                 self.assertIn("run.export.runtime", missing("exported", built, "abc"))
         shown = summary("quantized", {**run, **BUILD})
         assert shown is not None
-        self.assertNotEqual(shown["export.runtime"], BUILD["export"]["runtime"])
+        for path, group, field in (
+            ("export.runtime", "export", "runtime"),
+            ("quantization.method", "quantization", "method"),
+        ):
+            with self.subTest(path=path):
+                self.assertNotEqual(shown[path], BUILD[group][field])
         self.assertEqual(published["configuration.seed"], 1729)
         self.assertIsNone(summary("filtered", "not an object"))
 
@@ -219,6 +252,12 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual(fingerprint(first), fingerprint(report(created_at="now")))
         self.assertEqual(changed(first, report(sha256={"notes": "b"})), ["sha256.notes"])
         self.assertEqual(changed(first, report(lineage={"rule_set": "s"})), ["lineage.rule_set"])
+        # Both build stages declare the export paths; a changed one is named once.
+        built = report(lineage={"run": {"export.sha256": "a"}})
+        self.assertEqual(
+            changed(built, report(lineage={"run": {"export.sha256": "b"}})),
+            ["lineage.run.export.sha256"],
+        )
         # An unexpected key could itself be private, whether it sits in one
         # record or in both with different values, so only the parent is named.
         leaky = report(created_at="then", fingerprint="x", lineage={"rule_set": "r", "w-31": 1})
@@ -234,15 +273,47 @@ class ProvenanceTest(unittest.TestCase):
         )
         # Two stray objects are not a reproduction, and the fingerprint is
         # printed back, so free text in that field is not a record either.
-        stub = dict.fromkeys(RECORD_FIELDS, 1) | {"schema_version": SCHEMA_VERSION}
-        blocks: dict[str, object] = dict.fromkeys(("sha256", "lineage", "metrics"), {})
+        # The positive case is a real report, so acceptance is never promised for
+        # a shape the scorer would not produce.
+        real = RECORD
+        self.assertTrue(is_record(real))
+        # The fingerprint is printed back, so free text there is not a record.
+        # Asserted against the accepted fixture, which fails on this guard alone.
+        self.assertFalse(is_record(real | {"fingerprint": 1}))
+        self.assertFalse(is_record(real | {"fingerprint": "writer w-0031 said: Tea."}))
+        stub: dict[str, object] = dict.fromkeys(RECORD_FIELDS, 1)
+        stub |= {"schema_version": SCHEMA_VERSION, "fingerprint": HEX}
         self.assertFalse(is_record({}))
         self.assertFalse(is_record(dict.fromkeys(RECORD_FIELDS, 1)))
-        self.assertFalse(is_record(stub))  # fingerprint 1 is not a digest
-        self.assertFalse(is_record(stub | {"fingerprint": "writer w-0031 said: Tea, no toast."}))
-        # The substantive blocks must be objects, not the integer 1.
-        self.assertFalse(is_record(stub | {"fingerprint": HEX}))
-        self.assertTrue(is_record(stub | {"fingerprint": HEX} | blocks))
+        # Keys alone are not provenance: a record naming no code, candidate or
+        # rules is not evidence of a run, whatever its fingerprint recomputes to.
+        lineage = real["lineage"]
+        assert isinstance(lineage, dict)
+        cases: tuple[dict[str, object], ...] = (
+            stub,  # the integer 1 for every block
+            stub | dict.fromkeys(("sha256", "lineage", "metrics"), {}),  # empty blocks
+            real | {"sha256": dict.fromkeys(SUBFIELDS["sha256"], 1)},  # digests as integers
+            real | {"lineage": {"mode": "decision"}},  # the block is missing fields
+            real | {"metrics": {}},
+            real | {"candidate": 1},
+            real | {"source_revision": "dirty"},
+            real | {"lineage": {**lineage, "mode": "approved"}},
+            real | {"lineage": {**lineage, "stage": 1}},
+            real | {"lineage": {**lineage, "rule_set": 1}},
+            real | {"lineage": {**lineage, "label_schema": "stale"}},
+            real | {"lineage": {**lineage, "missing": 1}},
+            real | {"lineage": {**lineage, "conflicts": None}},
+            real | {"lineage": {**lineage, "run": 1}},
+        )
+        for index, broken in enumerate(cases):
+            with self.subTest(case=index):
+                self.assertFalse(is_record(broken))
+        # An exploratory run on a dirty checkout records a null revision, and
+        # with no sidecar a null run. The comparator checks shape and checksum;
+        # decision eligibility is the scorer's own check, enforced separately.
+        exploring: dict[str, object] = {**lineage, "mode": "exploratory"}
+        self.assertTrue(is_record(real | {"source_revision": None, "lineage": exploring}))
+        self.assertTrue(is_record(real | {"lineage": {**exploring, "run": None}}))
 
 
 if __name__ == "__main__":

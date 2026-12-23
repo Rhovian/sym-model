@@ -109,20 +109,34 @@ the supervision.
 dev counts are discrete and choosing the match afterwards can hand the
 comparison to either arm.
 
-- The grid is `0.50` to `0.95` in steps of `0.01`, the same for every cell and
-  every arm. A threshold outside it is not reportable.
-- At a target budget, each arm takes the **lowest** grid threshold whose dev
-  wrong-note rate does not exceed the target. Lowest, not best, so the choice
-  never depends on recall.
-- **Ties.** Where several thresholds give the same error count, that rule
-  already picks one: the lowest. No recall-aware tie-break exists, deliberately.
-- **No match.** Discrete counts can leave two arms with no common achievable
-  non-trivial rate. Then the comparison at that budget is reported as **no
-  match**, with both achievable rates either side, and the arms are compared on
-  their full trade-off curves instead. A nearest-achievable substitution is not
-  permitted: it reintroduces the choice this rule exists to remove.
+The grid is `0.50` to `0.95` in steps of `0.01`, the same for every cell and
+every arm. A threshold outside it is not reportable. Each arm's grid induces a
+set of **achievable** dev operating points; matching happens on the realized
+rate, never on the target, so both arms always sit at the *same* realized value.
+
+One rule, stated once and applied in both directions. Let `A` and `B` be the
+realized values one metric takes across the grid for the two arms, and
+`C = A ∩ B` the values both arms can actually realize.
+
+| Direction | Matched on | Pick from `C` |
+| --- | --- | --- |
+| Error budget | Wrong-note rate, then compare recall | The **largest** value at or below the target |
+| Matched recall | Item recall, then compare wrong-note rate | The **smallest** value at or above the target |
+
+- **Ties within an arm.** Where several thresholds realize the chosen value,
+  take the lowest threshold. Lowest, not best, so the choice never depends on
+  the metric being compared.
+- **No match.** If `C` holds no non-trivial value on the required side of the
+  target, the comparison at that budget is reported as **no match**, with each
+  arm's nearest achievable values, and the arms are compared on their full
+  trade-off curves instead. A nearest-achievable substitution is not permitted:
+  it reintroduces the choice this rule exists to remove.
 - Trivial operating points, where an arm abstains or drafts on everything, are
-  excluded from matching and reported separately.
+  excluded from `C` and reported separately.
+
+Matching on `C` is what makes the two arms comparable. Selecting per arm against
+the target alone would let one arm sit at 4 per cent and the other at 3 under a
+5 per cent budget, which is two different experiments reported as one.
 
 The numeric accuracy targets these budgets are eventually read against still
 need owner approval. The grid and the rule do not.
@@ -178,21 +192,35 @@ is too narrow.
   cannot silently cluster differently.
 - The paired bootstrap resamples the same clusters for both arms.
 
-**Zero observed errors still carry risk.** Report a nonzero upper bound from the
-rule of three, `3/n` over **clusters**, not notes. Forty clusters holding two
-hundred notes with no wrong note give an upper bound of 7.5 per cent, not the
-1.5 per cent that counting notes would suggest, and never zero.
+**Zero observed errors still carry risk.** Report a nonzero upper bound over
+**clusters**, not notes. Forty clusters holding two hundred notes with no wrong
+note are bounded at 7.2 per cent, not the 1.5 per cent that counting notes would
+suggest, and never zero.
 
-The approximation has a domain. With one or two clusters `3/n` exceeds 100 per
-cent, which is no bound at all: report it as **no usable bound** with the
-cluster count, rather than a percentage. For an empty slice there is nothing to
-bound, so report `null` alongside the slice size, the same way the scorer
-reports undefined recall. Treat anything under roughly ten clusters as
-indicative only.
+The reported bound is the **exact** one-sided 95 per cent binomial upper bound,
+`1 - 0.05^(1/n)`, which solves `(1-p)^n = 0.05` and is finite and below 1 for
+every positive cluster count. `3/n` is its large-`n` approximation and is quoted
+only as that; at 40 clusters the two read 7.2 and 7.5 per cent, while at one or
+two clusters `3/n` exceeds 100 per cent and the exact bound does not.
 
-Be exact about what that bounds. `3/40 = 7.5%` is a 95 per cent upper bound on
-the **per-cluster rate**: the share of writers or template families that would
-produce at least one wrong note, which is also the risk a *new* writer from the
+| Clusters | Exact bound | `3/n` |
+| ---: | ---: | ---: |
+| 1 | 95.0% | — |
+| 2 | 77.6% | — |
+| 10 | 25.9% | 30.0% |
+| 40 | 7.2% | 7.5% |
+
+An **uninformative** bound is not an **undefined** one, and the two are reported
+differently. One cluster with no errors genuinely bounds the rate at 95 per
+cent: report that number, flagged as uninformative, not a dash. Only an empty
+slice has nothing to bound; report `null` there alongside the slice size, the
+same way the scorer reports undefined recall. Treat anything under roughly ten
+clusters as indicative.
+
+Be exact about what that bounds. The 7.2 per cent above is a 95 per cent upper
+bound on the **per-cluster rate**: the share of writers or template families
+that would produce at least one wrong note, which is also the risk a *new*
+writer from the
 same population sees at least one. It is **not** a bound on the per-note wrong
 draft rate, and it cannot be divided by the notes per cluster to get one. A
 per-note bound needs the per-note denominator and the within-cluster

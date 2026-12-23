@@ -87,6 +87,9 @@ STAGE_SHAPES: dict[str, dict[str, str]] = {
         "quantization.sha256": "digest",
     },
 }
+# One entry per build path. Both stages declare the export pair, and a repeated
+# declared subfield would name the same changed field twice in a comparison.
+_BUILD_PATHS = tuple(dict.fromkeys(p for extra in STAGE_SHAPES.values() for p in extra))
 # Fields that differ between two reproductions of the same run.
 VOLATILE = frozenset({"created_at", "fingerprint"})
 RECORD_FIELDS = frozenset(
@@ -283,21 +286,39 @@ SUBFIELDS: dict[str, tuple[str, ...]] = {
         "missing",
         "conflicts",
     ),
-    "lineage.run": ("sha256", *SHAPES, *(p for extra in STAGE_SHAPES.values() for p in extra)),
+    "lineage.run": ("sha256", *SHAPES, *_BUILD_PATHS),
 }
 
 
 def is_record(value: object) -> bool:
-    """A comparison needs two real run records, so two stray objects are not reproduced.
+    """A comparison needs two real run records, so no stray object is reproduced.
 
-    The fingerprint is printed back, so it has to be a digest and not free text.
+    The minimum provenance must be there, values and not only keys: a record
+    naming no code, no candidate and no rules is not evidence of a run. The
+    source revision stays nullable, which is what an exploratory run on a dirty
+    checkout records. Metric names and authenticity are deliberately not checked.
     """
+    if not (isinstance(value, dict) and value.keys() == RECORD_FIELDS):
+        return False
+    inputs, lineage, metrics = value["sha256"], value["lineage"], value["metrics"]
+    if not (isinstance(inputs, dict) and isinstance(lineage, dict) and isinstance(metrics, dict)):
+        return False
+    revision = value["source_revision"]
     return (
-        isinstance(value, dict)
-        and value.keys() == RECORD_FIELDS
-        and value["schema_version"] == SCHEMA_VERSION
+        value["schema_version"] == SCHEMA_VERSION
         and _valid("digest", value["fingerprint"])
-        and all(isinstance(value[block], dict) for block in ("sha256", "lineage", "metrics"))
+        and (revision is None or _valid("revision", revision))
+        and isinstance(value["candidate"], str)
+        and bool(value["candidate"].strip())
+        and bool(metrics)
+        and all(_valid("digest", d) for d in inputs.values())
+        and set(SUBFIELDS["sha256"]) <= inputs.keys()
+        and set(SUBFIELDS["lineage"]) <= lineage.keys()
+        and lineage["mode"] in MODES
+        and lineage["stage"] in STAGES
+        and all(_valid("digest", lineage[rule]) for rule in ("label_schema", "rule_set"))
+        and all(isinstance(lineage[gap], list) for gap in ("missing", "conflicts"))
+        and (lineage["run"] is None or isinstance(lineage["run"], dict))
     )
 
 

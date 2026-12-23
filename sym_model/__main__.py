@@ -54,13 +54,14 @@ def load_json(path: Path) -> object:
 
     `canonical` rejects what JSON decoding accepts but digesting cannot carry:
     NaN, Infinity, an overflowing literal such as 1e400, and an oversized
-    integer. Catching it here keeps those inputs on the safe diagnostic path
-    instead of raising out of the fingerprint later.
+    integer. Deep nesting exhausts the stack in either the decoder or the
+    digest. Catching both here keeps malformed input on the safe diagnostic
+    path instead of raising out of the fingerprint later.
     """
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         canonical(value)
-    except ValueError:
+    except ValueError, RecursionError:
         raise RecordError("expected finite JSON in a run record or provenance sidecar") from None
     return value
 

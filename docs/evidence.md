@@ -198,35 +198,40 @@ rule digests and a pinned candidate's revision. A decision run is refused while
 anything is missing or contradicted, including a source revision made null by a
 dirty checkout, while exploratory scoring records the gaps and keeps working.
 
-**Clean-commit reproduction** · Run at source revision
-`deb35d37a20b8eb1cfeb36c39f9933b952c64adb` on a clean checkout, macOS Darwin
-25.6.0 `arm64`, Python 3.14.11, no ML extra. The exact pair:
+**Clean-commit reproduction** · 2026-12-23, source revision
+`d04098774ee802c6bf2e2aba6c2644646bbc69c5` on a clean checkout, macOS Darwin
+25.6.0 `arm64`, Python 3.14.11, no ML extra. The exact pair, with the saved
+files named, run from the checkout root into a directory outside it:
 
 ```sh
-uv run --locked python -m sym_model evaluate \
-  examples/notes.jsonl examples/predictions.jsonl \
-  --candidate fixture --threshold 0.70 \
-  --mode decision --stage quantized --lineage examples/lineage.json   # twice
-uv run --locked python -m sym_model lineage first.json second.json
+for name in one two; do
+  uv run --locked python -m sym_model evaluate \
+    examples/notes.jsonl examples/predictions.jsonl \
+    --candidate fixture --threshold 0.70 \
+    --mode decision --stage quantized --lineage examples/lineage.json \
+    > "$TMP/$name.json"
+done
+uv run --locked python -m sym_model lineage "$TMP/one.json" "$TMP/two.json"
 ```
 
-Both runs exited 0 with `lineage.missing` and `lineage.conflicts` empty, and the
+Both runs exited 0 with `lineage.missing` and `lineage.conflicts` empty. The
 comparison reported `reproduced: true`, `verified: [true, true]`, `changed: []`
-at fingerprint `4cacd28a5747b49a3923e5730fbfb2abed961c5a8f705f1fb06b0958cbc1b0d1`,
-while the two timestamps differed. Aggregates: 3 notes, 0 wrong notes, 3 exact
-notes, 2 of 2 items found, recall 1.0, `ramble_recall` null, all four wrong-item
-reasons 0, 1 suppressed by occurrence, 2 unfiltered wrong items, review queue 0,
-unresolved 0, `gate: undecided`. The finalist replicate seeds recorded in the
-same mode at fingerprints `c8dca8e5…` (2029) and `e4229a43…` (3511), each
-differing from the primary only in `lineage.run.configuration.seed` and
-`lineage.run.sha256`; an undeclared seed was refused.
+at fingerprint
+`478c32c60557a6dd6d3b981c524a32c3f54d7595279b00e5706bddcce64eda13`, recomputed
+independently over each saved record, while the two timestamps differed.
+Aggregates: 3 notes, 0 wrong notes, 3 exact notes, 2 of 2 items found, recall
+1.0, `ramble_recall` null, all four wrong-item reasons 0, 1 suppressed by
+occurrence, 2 unfiltered wrong items, review queue 0, unresolved 0,
+`gate: undecided`. The finalist replicate seeds recorded in the same mode at
+fingerprints `f841256d…` (2029) and `0b3abcf0…` (3511), each differing from the
+primary only in `lineage.run.configuration.seed` and `lineage.run.sha256`; an
+undeclared seed was refused naming only that field. An earlier reproduction at
+`deb35d37…` used the pre-review schema and is superseded.
 
-That reproduction predates the review fixes in this entry, so it is historical:
-it establishes that a decision run reproduces from a clean commit, not that
-today's required fields were present. `examples/lineage.json` has since gained
-the training and upstream-filter declarations and new rule digests, so its
-fingerprints have moved. `test_the_fixture_decision_run_reproduces_from_a_clean_commit`
-re-runs the same pair on any clean checkout and skips on a dirty one.
+This is dated historical evidence: fingerprints move with the source revision,
+so a reproduction at any later commit reports its own. The clean-checkout test
+`test_the_fixture_decision_run_reproduces_from_a_clean_commit` re-runs the same
+pair wherever the checkout is clean and skips where it is not.
 
 **Gaps** · The sidecar is still a declaration for everything the scorer cannot
 recompute: the checkpoint, tokenizer, manifest, configuration, export and
