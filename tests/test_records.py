@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from sym_model.records import RecordError, Span, read_notes, read_predictions
+from sym_model.records import ABSENT, Claim, RecordError, Span, read_notes, read_predictions
 
 
 def note(text: str, *spans: object) -> bytes:
@@ -9,6 +9,7 @@ def note(text: str, *spans: object) -> bytes:
 
 
 TEA = {"kind": "drink", "start": 0, "end": 3, "had": True}
+TEA_SPAN = Span("drink", 0, 3)
 
 
 class NotesTest(unittest.TestCase):
@@ -56,6 +57,19 @@ class NotesTest(unittest.TestCase):
             TEA | {"end": 2},
             TEA | {"end": 4},
             TEA | {"score": 1},
+            # The claim is authoritative, so a flag that disagrees with it is
+            # refused rather than one side winning.
+            TEA | {"assertion": "skipped"},
+            TEA | {"subject": "other"},
+            TEA | {"assertion": "elsewhere"},
+            # An explicit null is a value, not a request for the default subject.
+            TEA | {"subject": None},
+            {key: value for key, value in TEA.items() if key != "had"},
+            # A null flag names no claim, so no absence is inferred from it,
+            # whoever the subject is.
+            TEA | {"had": None},
+            TEA | {"had": None, "subject": "other"},
+            TEA | {"had": None, "subject": "unknown"},
         ]
         for span in variants:
             with self.subTest(span=span), self.assertRaises(RecordError) as error:
@@ -82,10 +96,31 @@ class NotesTest(unittest.TestCase):
                 read_notes(note(text, *spans))
             self.assertEqual(str(error.exception), "line 1, spans[1]: overlapping mention")
 
+    def test_claims_are_read_and_derived(self) -> None:
+        rich = {"kind": "food", "start": 10, "end": 14, "assertion": "uncertain"}
+        hedged = read_notes(note("Maybe ate rice.", rich))["n"].events[Span("food", 10, 14)]
+        # A row carrying a claim need not repeat the flag, and nothing is guessed.
+        self.assertEqual((hedged.subject, hedged.occurred, hedged.drafted), ("writer", None, None))
+        # A v1 negative records no reason, and the reader does not invent one.
+        self.assertEqual(
+            read_notes(note("Tea", TEA | {"had": False}))["n"].events[TEA_SPAN], ABSENT
+        )
+        # Someone else's hedge is still decisive: it was not the writer's either way.
+        other = Claim("other", "uncertain")
+        self.assertEqual((other.occurred, other.drafted, other.settled), (None, False, True))
+        # An unknown subject settles nothing, so its draft decision stays pending.
+        unknown = Claim("unknown")
+        self.assertEqual((unknown.occurred, unknown.drafted, unknown.settled), (None, None, False))
+
     def test_invalid_predictions_are_dropped(self) -> None:
         valid = TEA | {"score": 0.8}
         unsafe = [valid | {"score": value} for value in (-1, 1.01, True, float("nan"), "1")]
         unsafe += [valid | {"had": 1}, valid | {"kind": []}, valid | {"end": 4}]
+        # A prediction carries no claim fields, and none of its own may be missing.
+        unsafe += [
+            {k: v for k, v in valid.items() if k != "score"},
+            valid | {"assertion": "skipped"},
+        ]
         data = json.dumps({"id": "n", "spans": [valid, *unsafe]}).encode()
         preds, dropped = read_predictions(data, read_notes(note("Tea", TEA)))
         self.assertEqual(dropped, len(unsafe))

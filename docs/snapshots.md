@@ -119,7 +119,7 @@ nothing else. Two protections hold it to that scope, both fail closed:
 - It may **not** introduce a mention neither pass put forward. This keeps a
   wholly agreed note closed, including the common case where both reviewers
   agreed that a span is ignored text rather than a mention — see
-  [three outcomes](annotation.md#three-outcomes-for-every-candidate-span) — so
+  [annotation outcomes](annotation.md#what-a-passage-can-be) — so
   the note carries an agreed empty annotation.
 
 `resolve` also refuses a resolution for a review with nothing to settle. An
@@ -155,6 +155,16 @@ The manifest keeps the pre-reconciliation counts and the review, queue and
 agreed digests beside the resolution, so a resolution can never replace what it
 resolved. The resolution's `agreed_sha256` must equal the review's agreed
 outcome, which is the digest of exactly the mentions it may not touch.
+
+Annotation policy 1.1.0 digests the **claim**, meaning the subject and the
+assertion, rather than the derived occurrence flag, so two passes differing only
+in why an item was absent can no longer share an outcome. An outcome digest over
+any mention at all changes, while one over an empty set of mentions stays as it
+was and is therefore no evidence that a recorded report is current. A report or
+resolution carrying the older `policy_version` is refused outright. Recompute a
+review, a resolution and any manifest from the split and the passes they were
+built from, because a frozen `agreed_outcome` from before this change cannot be
+matched against a recomputation.
 
 ## Freezing
 

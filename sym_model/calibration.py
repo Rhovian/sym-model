@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .projections import POLICY_VERSION
-from .records import Note, RecordError, read_notes
+from .records import Note, RecordError, disjoint, overlapping, read_notes
 
 type Counts = dict[str, int]
 FIELDS = (
@@ -26,15 +26,6 @@ FIELDS = (
 )
 
 
-def _offsets(note: Note) -> dict[tuple[int, int], tuple[str, bool]]:
-    return {(span.start, span.end): (span.kind, had) for span, had in note.mentions.items()}
-
-
-def _touching(start: int, end: int, other: dict[tuple[int, int], tuple[str, bool]]) -> bool:
-    """Both passes report their own disputed edges, so the counts do not depend on order."""
-    return any(start < right and left < end for left, right in other)
-
-
 def agreement(first: dict[str, Note], second: dict[str, Note]) -> Counts:
     """Count matches and disagreement classes only. Adjudication detail stays out of reports."""
     if not first or first.keys() != second.keys():
@@ -44,20 +35,23 @@ def agreement(first: dict[str, Note], second: dict[str, Note]) -> Counts:
     for key, note in first.items():
         if note.text != second[key].text:
             raise RecordError("calibration passes must share the original note text")
-        mine, theirs = _offsets(note), _offsets(second[key])
-        for (start, end), (kind, had) in mine.items():
-            other = theirs.get((start, end))
+        mine, theirs = disjoint(note.events), disjoint(second[key].events)
+        for mention, (kind, claim) in mine.items():
+            # Each pass reports its own disputed edges, so order cannot matter.
+            other = theirs.get(mention)
             if other is None:
-                counts["boundary_conflicts" if _touching(start, end, theirs) else "only_first"] += 1
+                counts["boundary_conflicts" if overlapping(mention, theirs) else "only_first"] += 1
             elif other[0] != kind:
                 counts["kind_conflicts"] += 1
-            elif other[1] != had:
+            elif other[1] != claim:
+                # The whole claim, so one pass hedging where the other did not is
+                # a disagreement rather than a mention the other never marked.
                 counts["occurrence_conflicts"] += 1
             else:
                 counts["agreed"] += 1
-        for start, end in theirs:
-            if (start, end) not in mine:
-                counts["boundary_conflicts" if _touching(start, end, mine) else "only_second"] += 1
+        for mention in theirs:
+            if mention not in mine:
+                counts["boundary_conflicts" if overlapping(mention, mine) else "only_second"] += 1
     return counts
 
 

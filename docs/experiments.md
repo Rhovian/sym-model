@@ -81,7 +81,7 @@ that has to move mid-sweep ends the sweep and starts a new one.
 | Subset | 800, 2,000, 5,000 |
 
 Span models cannot represent an absent mention at all, so `span_targets` drops
-them by construction. The supervision factor therefore has one level for the
+them by construction and reports the dropped ranges beside the targets it kept. The supervision factor therefore has one level for the
 GLiNER2 family and two for taggers: 3 taggers × 2 × 3 subsets plus 2 span models
 × 1 × 3 subsets is 24 cells at the primary seed. A probe adds cells by its own
 family, not a flat number: a tagger probe adds 2 arms × 3 subsets = 6 cells, a

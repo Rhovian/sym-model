@@ -30,13 +30,17 @@ TEA = "Tea and toast."
 MUG = "The mug is clean."
 
 
-def row(key: str, text: str, *spans: tuple[str, int, int, bool]) -> str:
+def row(key: str, text: str, *spans: tuple[str, int, int, bool | str]) -> str:
+    """A reviewer row. A boolean is the v1 flag, a string is a 1.1.0 assertion."""
     return json.dumps(
         {
             "id": key,
             "category": "mixed",
             "text": text,
-            "spans": [{"kind": k, "start": s, "end": e, "had": h} for k, s, e, h in spans],
+            "spans": [
+                {"kind": k, "start": s, "end": e, "had" if type(c) is bool else "assertion": c}
+                for k, s, e, c in spans
+            ],
         }
     )
 
@@ -122,6 +126,23 @@ class QueueTest(unittest.TestCase):
                 self.assertEqual(queue.ids, tuple(sorted(queue.notes)))
         with self.assertRaises(RecordError):
             review_sample("sealed", notes)
+
+    def test_two_passes_differing_only_on_the_reason_do_not_agree(self) -> None:
+        # Both passes say the tea never reached the writer, so a digest over the
+        # derived flag alone would have called this round unanimous.
+        text = "Planned tea, skipped tea, then had tea."
+        planned = jsonl(row("t01", text, ("drink", 8, 11, "planned")))
+        retracted = jsonl(row("t01", text, ("drink", 8, 11, "retracted")))
+        notes = read_notes(planned)
+        queue = Queue("train", digest(b"x"), notes, ("t01",), review_template(notes, ("t01",)))
+        review = reconcile(queue, planned, retracted)
+        self.assertEqual(review.counts["occurrence_conflicts"], 1)
+        self.assertEqual(review.agreed["t01"], {})
+        # Each reason also has its own agreed outcome, which one boolean could not say.
+        self.assertNotEqual(
+            reconcile(queue, planned, planned).outcome_sha256,
+            reconcile(queue, retracted, retracted).outcome_sha256,
+        )
 
     def test_a_template_is_not_a_valid_completed_pass(self) -> None:
         # Completion is structural: a queue row has no spans field at all, so the reader

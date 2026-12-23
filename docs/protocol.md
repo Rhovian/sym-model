@@ -15,8 +15,19 @@ negated and ignored items. Gold mentions must have disjoint spans.
 | --- | --- |
 | `kind` | `symptom`, `food`, `drink` or `medication` |
 | `start`, `end` | Zero-based Python string indices. The end is exclusive. |
-| `had` | Boolean. True when the event happened to the writer. |
+| `had` | Boolean, or `null` where unavailable. True when the event happened to the writer. Required on a prediction, and on a note row carrying no `assertion`. |
+| `subject` | Notes only, optional. `writer` (the default), `other` or `unknown`. |
+| `assertion` | Notes only, optional. `affirmed`, `absent`, `negated`, `skipped`, `planned`, `retracted` or `uncertain`. |
 | `score` | Predictions only. A finite number from 0 through 1. |
+
+A note row states the claim as a range, a kind, a subject and an assertion.
+`had` is derived from the last two and need not be repeated. Where a row carries
+both they must agree, and an unknown value or an explicit `null` subject is
+refused rather than defaulted. A `null` occurrence is available only to a row
+whose `assertion` names the unavailable claim behind it. A prediction row is
+unchanged from policy 1.0.0, carries neither claim field, and keeps a strictly
+boolean `had`, because the model vocabularies are unchanged. See
+[the annotation policy](annotation.md#the-writers-claim).
 
 The reader preserves whitespace and Unicode normalization. Letters, numbers,
 underscores and combining marks count as word characters. Both edges must
@@ -48,20 +59,38 @@ and counted. Investigate any drops before relying on a report.
    removed, including a prediction that rightly asserts absence; they measure
    what the filters contribute, not only the errors they removed.
 5. Classify every wrong item into exactly one reason. Exact boundaries on a
-   labeled negative mention count toward `false_events`, even when the kind
-   differs. Exact boundaries on a labeled positive under another kind count
-   toward `wrong_kinds`. Partial overlaps and containment count toward
-   `unresolved_overlaps`. A draft touching no labeled mention counts toward
-   `unresolved_unlabeled`. Classification never depends on
-   the order of labels in a note. An overlap alone never proves a false event:
-   those two reasons wait for the annotation policy or private adjudication.
+   labeled negative mention of the writer's own count toward `false_events`,
+   even when the kind differs. Exact boundaries on another person's item count
+   toward `wrong_subjects`. A wrong kind on an otherwise correct positive
+   counts toward `wrong_kinds`. Partial overlap or containment needs review
+   under `unresolved_overlaps`. A draft touching no label counts toward
+   `unresolved_unlabeled`. Reject overlapping gold before scoring. Those five
+   reasons are the partition, and they sum to `wrong_items`.
+
+   A mention whose claim the policy has not settled — the writer's own hedge,
+   or a subject the annotator could not identify — is counted per mention under
+   `unresolved_annotations` and queued under `writer_uncertainty` or
+   `unknown_subject`. It is **not** a recall target and **not** a negative. A
+   draft at its boundaries counts toward `unresolved_mentions` and stays out of
+   `wrong_items`, `wrong_notes`, `drafts_on_empty_notes` and the `unfiltered_*`
+   error counts, and a note holding one is not an exact match. The pending
+   decision stays pending, and blocking the gate is a conservative computation
+   rather than a ruling.
+
+   `unresolved_mentions` and `unresolved_annotations` are therefore **outside**
+   the wrong-item partition and are reported beside it rather than within it.
+   Both still count toward `unresolved` and so toward a blocked gate. A draft on
+   an unsettled mention is pending rather than wrong, so adding it to a reason
+   total would contradict the sum above.
 6. Queue every error once for private review: wrong items by reason, missed
    mentions, and suppressed expected mentions under that reason rather than
    twice. The queue names notes and offsets, so keep it out of public reports
    and out of the checkout. Publish its size only.
-7. Report `gate` as `blocked` while any unresolved reason or discarded
-   malformed prediction remains, and as `pending_ruling` when the run is
-   otherwise clean but holds a proven false event. A clean run is `undecided`.
+7. Report `gate` as `blocked` while any unresolved reason, unsettled
+   annotation or discarded malformed prediction remains, and as
+   `pending_ruling` when the run is otherwise clean but holds a proven wrong
+   draft on the writer's own absence or another person's item. A clean run is
+   `undecided`.
    The scorer never reports a pass: accuracy targets need owner approval, and
    whether a proven false event blocks selection is an open owner decision.
 
@@ -89,7 +118,7 @@ uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predi
 ```
 
 This creates `runs/demo-070.json` exclusively. Pick a new name to repeat it.
-The report is `schema_version` 3 and includes aggregate counts with their
+The report is `schema_version` 4 and includes aggregate counts with their
 numerators and denominators, wrong items by reason, the review queue size,
 the gate, timestamp, platform, Python version, project seed, threshold,
 candidate revision and SHA-256 values of both inputs and lockfiles. Add

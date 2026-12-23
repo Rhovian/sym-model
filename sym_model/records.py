@@ -1,11 +1,22 @@
-"""Read invented notes and scored mentions in the original Unicode coordinates."""
+"""Read invented notes and scored mentions in the original Unicode coordinates.
+
+A note records what the writer claimed: a range of the original text, a kind, a
+subject and an assertion. Whether the event reached the writer, and whether it
+may be drafted, are derived here and never stored twice. See
+[the policy](../docs/annotation.md#the-writers-claim).
+"""
 
 import json
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 KINDS = frozenset({"symptom", "food", "drink", "medication"})
+SUBJECTS = frozenset({"writer", "other", "unknown"})
+# Ways an item did not reach the writer. `absent` is the umbrella value, because
+# a v1 negative records no reason, and nothing here guesses which one it meant.
+ABSENCES = frozenset({"absent", "negated", "skipped", "planned", "retracted"})
+ASSERTIONS = ABSENCES | {"affirmed", "uncertain"}
 MAX_CHARS = 4000
 
 
@@ -19,12 +30,105 @@ class Span:
     start: int
     end: int
 
+    @property
+    def range(self) -> tuple[int, int]:
+        """Mention identity. The reader, the agreement counts, the review digest
+        and the scorer all compare mentions on this and then ask what each
+        claims, so a wrong kind is never mistaken for a different mention."""
+        return self.start, self.end
+
+
+@dataclass(frozen=True)
+class Claim:
+    """What one mention asserts, independent of any model's label set."""
+
+    subject: str = "writer"
+    assertion: str = "affirmed"
+
+    def __post_init__(self) -> None:
+        if self.subject not in SUBJECTS or self.assertion not in ASSERTIONS:
+            raise RecordError("invalid subject or assertion")
+
+    @property
+    def occurred(self) -> bool | None:
+        """Evidence that the event reached the writer, or None where unavailable.
+
+        A hedge leaves it open, and another person's item never settles it for
+        the writer at all.
+        """
+        if self.subject != "writer" or self.assertion == "uncertain":
+            return None
+        return self.assertion == "affirmed"
+
+    @property
+    def settled(self) -> bool:
+        """Whether the draft decision follows from this claim at all.
+
+        A hedge about someone else's item is still decisive, because it was not
+        the writer's either way. Only the writer's own hedge, or a subject the
+        annotator could not identify, leaves the decision open.
+        """
+        return self.subject != "unknown" and (
+            self.subject != "writer" or self.assertion != "uncertain"
+        )
+
+    @property
+    def drafted(self) -> bool | None:
+        """Draft eligibility, a separate policy over the same claim.
+
+        None is pending rather than no. No approved policy covers an unsettled
+        claim, and a scorer that blocks the gate over one is being conservative
+        rather than ruling on it.
+        """
+        return None if not self.settled else self.occurred is True
+
+
+AFFIRMED = Claim()
+#: A v1 negative, meaning it did not reach the writer with no reason recorded.
+ABSENT = Claim(assertion="absent")
+
 
 @dataclass(frozen=True)
 class Note:
     category: str
     text: str
-    mentions: dict[Span, bool]
+    events: dict[Span, Claim]
+
+    @property
+    def mentions(self) -> dict[Span, bool]:
+        """The occurrence view both model families project from.
+
+        A claim the note leaves unavailable is missing from it rather than
+        converted to a positive or a negative, and `unexpressible` reports the
+        loss that costs each model family.
+        """
+        return {
+            span: had for span, claim in self.events.items() if (had := claim.occurred) is not None
+        }
+
+
+def overlapping(mention: tuple[int, int], ranges: Iterable[tuple[int, int]]) -> bool:
+    """The one definition of two mentions sharing a code point, called by the
+    reader, the identity index, the agreement counts and the scorer, so an
+    exclusive edge cannot come to mean different things in different stages."""
+    start, end = mention
+    return any(start < right and left < end for left, right in ranges)
+
+
+def disjoint(events: dict[Span, Claim]) -> dict[tuple[int, int], tuple[str, Claim]]:
+    """Index mentions by identity, refusing gold `read_notes` would have rejected.
+
+    Calibration, scoring and the projections all take `Note` objects a caller may
+    have built by hand, and two mentions sharing a code point would otherwise
+    overwrite one another on the way through. Every stage refuses the same input
+    with the same diagnostic instead.
+    """
+    indexed: dict[tuple[int, int], tuple[str, Claim]] = {}
+    for span, claim in events.items():
+        if overlapping(span.range, indexed):
+            raise RecordError("overlapping mention")
+        indexed[span.range] = (span.kind, claim)
+    return indexed
 
 
 @dataclass(frozen=True)
@@ -39,14 +143,38 @@ def word(char: str) -> bool:
     return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
 
 
-def _span(raw: object, text: str, *, scored: bool) -> tuple[Span, bool]:
-    fields = {"kind", "start", "end", "had"}
-    if scored:
-        fields.add("score")
-    if not isinstance(raw, dict) or raw.keys() != fields:
+def _claim(raw: dict[str, object]) -> Claim:
+    """Build the claim, from the fields that carry it or from a v1 occurrence flag.
+
+    A row carrying an assertion need not repeat `had`. Where it does, the two
+    must agree, so no projection or score ever sees a contradiction. Only a real
+    boolean stands in for an assertion, and a default applies to a field that is
+    absent rather than to one holding a value the vocabularies do not contain.
+    """
+    subject, had = raw.get("subject", "writer"), raw.get("had")
+    if "assertion" not in raw and type(had) is not bool:
+        # An unavailable occurrence says which claim it came from or it says
+        # nothing, so no absence is inferred from a missing or null flag.
+        raise RecordError("a mention needs an assertion or a boolean occurrence flag")
+    assertion = raw.get("assertion", "affirmed" if had else "absent")
+    if "had" in raw and had is not None and type(had) is not bool:
+        raise RecordError("invalid kind or had")
+    if not isinstance(subject, str) or not isinstance(assertion, str):
+        raise RecordError("invalid subject or assertion")
+    claim = Claim(subject, assertion)
+    if "had" in raw and had != claim.occurred:
+        raise RecordError("the occurrence flag contradicts the claim")
+    return claim
+
+
+def _span(raw: object, text: str, *, scored: bool) -> tuple[Span, Claim]:
+    core = {"kind", "start", "end"}
+    required = core | {"had", "score"} if scored else core
+    allowed = required if scored else required | {"had", "subject", "assertion"}
+    if not isinstance(raw, dict) or not required <= raw.keys() <= allowed:
         raise RecordError("unexpected span fields")
-    kind, start, end, had = raw["kind"], raw["start"], raw["end"], raw["had"]
-    if not isinstance(kind, str) or kind not in KINDS or type(had) is not bool:
+    kind, start, end = raw["kind"], raw["start"], raw["end"]
+    if not isinstance(kind, str) or kind not in KINDS:
         raise RecordError("invalid kind or had")
     if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(text):
         raise RecordError("invalid start or end")
@@ -54,7 +182,7 @@ def _span(raw: object, text: str, *, scored: bool) -> tuple[Span, bool]:
         raise RecordError("span must start and end on word characters")
     if (start and word(text[start - 1])) or (end < len(text) and word(text[end])):
         raise RecordError("span splits a word")
-    return Span(kind, start, end), had
+    return Span(kind, start, end), _claim(raw)
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -96,17 +224,18 @@ def read_notes(data: bytes) -> dict[str, Note]:
             raise RecordError(f"line {line}: invalid text length")
         if any(unicodedata.category(c) == "Cs" for c in text):
             raise RecordError(f"line {line}: invalid Unicode text")
-        mentions: dict[Span, bool] = {}
+        events: dict[Span, Claim] = {}
         for index, raw in enumerate(spans):
             try:
-                span, had = _span(raw, text, scored=False)
+                span, claim = _span(raw, text, scored=False)
             except RecordError as exc:
                 raise RecordError(f"line {line}, spans[{index}]: {exc}") from None
-            # Repeated, nested, crossing and same-offset mentions are unrepresentable gold.
-            if any(span.start < other.end and other.start < span.end for other in mentions):
+            # Repeated, nested, crossing and same-offset mentions are unrepresentable
+            # gold. Checked per row so the diagnostic can name the offending index.
+            if overlapping(span.range, (other.range for other in events)):
                 raise RecordError(f"line {line}, spans[{index}]: overlapping mention")
-            mentions[span] = had
-        notes[key] = Note(category, text, mentions)
+            events[span] = claim
+        notes[key] = Note(category, text, events)
     return notes
 
 
@@ -121,7 +250,7 @@ def read_predictions(
         predictions[key] = []
         for raw in spans:
             try:
-                span, had = _span(raw, notes[key].text, scored=True)
+                span, claim = _span(raw, notes[key].text, scored=True)
             except RecordError:
                 dropped += 1
                 continue
@@ -130,7 +259,7 @@ def read_predictions(
             if type(score) not in (int, float) or not 0 <= score <= 1:
                 dropped += 1
                 continue
-            predictions[key].append(Prediction(span, had, score))
+            predictions[key].append(Prediction(span, claim.occurred is True, score))
     if predictions.keys() != notes.keys():
         raise RecordError("missing prediction record, use an empty array for abstention")
     return predictions, dropped

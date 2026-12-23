@@ -23,7 +23,7 @@ from random import Random
 from . import SEED
 from .calibration import FIELDS, Counts, agreement
 from .projections import POLICY_VERSION
-from .records import Note, RecordError, Span, _unique_fields, read_notes
+from .records import Claim, Note, RecordError, Span, _unique_fields, read_notes
 
 SCHEMA_VERSION = 1
 SPLITS: tuple[str, ...] = ("train", "dev", "test")
@@ -45,8 +45,8 @@ DISAGREEMENTS = (
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
 HEX = re.compile(r"[0-9a-f]{64}")
 
-type Mentions = dict[str, dict[Span, bool]]
-type Proposed = dict[str, set[tuple[Span, bool]]]
+type Mentions = dict[str, dict[Span, Claim]]
+type Proposed = dict[str, set[tuple[Span, Claim]]]
 
 
 def digest(data: bytes) -> str:
@@ -118,12 +118,16 @@ def outcome(mentions: Mentions) -> str:
     """Digest of the labels on a set of notes, in a canonical order.
 
     Ids reach the digest and never the manifest, so a frozen file can be checked
-    against what was reviewed without publishing either.
+    against what was reviewed without publishing either. It digests the claim
+    rather than the derived occurrence, so two passes that differ only in why an
+    item was absent cannot share an outcome. Every digest recorded under policy
+    1.0.0 over a nonempty mention set therefore has to be recomputed. See the
+    policy's migration notes.
     """
     rows = [
-        [key, span.kind, span.start, span.end, had]
+        [key, span.kind, span.start, span.end, claim.subject, claim.assertion]
         for key in sorted(mentions)
-        for span, had in sorted(mentions[key].items(), key=lambda m: (m[0].start, m[0].end))
+        for span, claim in sorted(mentions[key].items(), key=lambda m: m[0].range)
     ]
     return digest(json.dumps(rows, separators=(",", ":")).encode())
 
@@ -147,7 +151,7 @@ class Queue:
     @property
     def labels(self) -> str:
         """Digest of this file's own labels on the queued notes."""
-        return outcome({key: self.notes[key].mentions for key in self.ids})
+        return outcome({key: self.notes[key].events for key in self.ids})
 
 
 @dataclass(frozen=True)
@@ -250,12 +254,12 @@ def reconcile(queue: Queue, first: bytes, second: bytes) -> ReviewReport:
     # rather than per note: a note may hold both a settled and a disputed one.
     agreed: Mentions = {key: {} for key in queued}
     proposed: Proposed = {
-        key: {item for given in passes if key in given for item in given[key].mentions.items()}
+        key: {item for given in passes if key in given for item in given[key].events.items()}
         for key in queued
     }
     for key in shared:
-        mine, theirs = passes[0][key].mentions, passes[1][key].mentions
-        agreed[key] = {span: had for span, had in mine.items() if theirs.get(span) == had}
+        mine, theirs = passes[0][key].events, passes[1][key].events
+        agreed[key] = {span: claim for span, claim in mine.items() if theirs.get(span) == claim}
     return ReviewReport(
         queue.split,
         queue.sha256,
@@ -346,16 +350,16 @@ def resolve(
     if any(queue.notes[key].text != settled[key].text for key in settled):
         raise RecordError("a review pass must preserve the original note text")
     reopened = sum(
-        settled[key].mentions.get(span) != had
+        settled[key].events.get(span) != claim
         for key, mentions in review.agreed.items()
-        for span, had in mentions.items()
+        for span, claim in mentions.items()
     )
     if reopened:
         raise RecordError("an adjudication may not reopen a mention both reviewers agreed on")
     added = sum(
         item not in review.proposed[key]
         for key in queue.ids
-        for item in settled[key].mentions.items()
+        for item in settled[key].events.items()
     )
     if added:
         raise RecordError("an adjudication may only settle mentions a pass put forward")
@@ -364,7 +368,7 @@ def resolve(
     return Resolution(
         digest(report),
         review.outcome_sha256,
-        outcome({key: note.mentions for key, note in settled.items()}),
+        outcome({key: note.events for key, note in settled.items()}),
         disagreements(review.counts),
         reopened,
         added,

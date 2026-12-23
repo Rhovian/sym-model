@@ -19,11 +19,14 @@ import re
 from pathlib import Path
 
 from . import SEED
-from .evaluation import REASONS
+from .evaluation import PENDING, REASONS
 from .projections import ORDERED_KINDS, POLICY_VERSION, TAGGER_LABELS
 from .records import KINDS, MAX_CHARS
 
-SCHEMA_VERSION = 3
+# 4 adds the three counts policy 1.1.0 needs, which are `wrong_subjects`,
+# `unresolved_mentions` and `unresolved_annotations`. Every field version 3
+# reported keeps its name and its meaning.
+SCHEMA_VERSION = 4
 MODES = ("exploratory", "decision")
 # The primary seed comes from the lock. The two finalist replicates are fixed by
 # the experiment matrix, before any score, and are declared here rather than in
@@ -139,11 +142,12 @@ def label_schema() -> str:
 
 
 def rule_set() -> str:
-    """Moves with the reader contract, the error reasons or either predicate."""
+    """Moves with the reader contract, the error or pending counts, or a predicate."""
     return _digest(
         MAX_CHARS,
         sorted(KINDS),
         REASONS,
+        PENDING,
         _source("sym_model/records.py", "sym_model/evaluation.py"),
     )
 

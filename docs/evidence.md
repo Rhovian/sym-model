@@ -284,6 +284,39 @@ here and implemented by issues 4 and 5. The tuning budget of twelve
 configurations is unmeasured, and targets, the roster and the false-event
 ruling remain owner decisions.
 
+### 2026-12-22 · The writer's claim is separate from the model's labels
+
+A plan and a retraction both produce a negative label. Two reviewers who
+differ only on that distinction previously appeared to agree. Policy 1.1.0
+keeps subject and assertion on each mention. The same example now produces
+one conflict and distinct review digests. The tagger and span vocabularies
+stay unchanged. See [projection limits](annotation.md#what-a-projection-cannot-express)
+and [migration](annotation.md#compatibility-and-migration).
+
+The [four invented examples](../examples/events.jsonl) cover a correction,
+repeated words, uncertainty and another person's item. A writer's hedge
+blocks the scoring gate whether or not a draft appears. A draft on an
+explicitly labeled item belonging to someone else counts as a wrong subject.
+[Open questions](annotation.md#open-questions-for-the-owner) include how
+uncertainty should affect recall, dataset freezing and draft eligibility.
+
+**Fixture evidence** · At `75aae4e`, Python 3.14.11 on macOS arm64, 45
+focused tests passed without skips. The three legacy thresholds retained
+their earlier results. To reproduce the decision-mode check from a clean
+checkout, run
+
+```sh
+uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predictions.jsonl --candidate fixture --threshold 0.70 --mode decision --stage quantized --lineage examples/lineage.json
+```
+
+The schema 4 record reported 2 of 2 expected items, 0 wrong notes out of 3,
+zero for all three new counts, no missing or conflicting evidence, and an
+undecided gate. Six altered or incomplete sidecars were rejected before a
+review file was written. The fixture uses handwritten predictions and
+invented build metadata. These checks establish reporting behavior only.
+The label digest changes with edits to the guide, so use the example
+sidecar from the same revision.
+
 ### 2026-12-22 · Review coverage and the split freeze gate
 
 **Status and scope** · Fixture-scale tooling for
