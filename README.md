@@ -75,6 +75,20 @@ Ettin's [configured limit](docs/tokenization.md#token-budget) is lower than
 the 8,192 in the [model lock](models.lock.toml).
 See the [architecture](docs/architecture.md) for the full comparison.
 
+## Audit splits for duplicates
+
+```sh
+uv run --locked python -m sym_model.audit \
+  --split train=examples/audit/train.jsonl \
+  --split dev=examples/audit/dev.jsonl \
+  --groups examples/audit/groups.jsonl --rows
+```
+
+The [duplicate audit](docs/duplicates.md) compares five-word overlap and
+declared lineage across splits. It exits 1 on any leak and reports counts,
+digests and line numbers, never note text. A separate custodian runs the real
+cross-boundary check; its attestation is what a freeze consumes.
+
 ## Check the tokenizers
 
 Preparation downloads tokenizer and configuration files only.

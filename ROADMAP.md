@@ -5,7 +5,10 @@ and exercise a tiny CPU classifier. The linked issues define the next work
 and its acceptance tests. No candidate has been selected.
 
 The [annotation policy](docs/annotation.md) defines the labels this work
-assumes and how they project onto both model families.
+assumes and how they project onto both model families. The
+[experiment matrix](docs/experiments.md) fixes the comparison before any
+candidate has a score, and [the protocol](docs/protocol.md#run-lineage) records
+the lineage behind each run.
 
 | Work | Start when | Evidence to keep |
 | --- | --- | --- |
@@ -22,7 +25,8 @@ assumes and how they project onto both model families.
 - Before dataset production, agree on language coverage, permitted sources
   and the rights to use generated material.
 - Before training, approve the accuracy and resource targets, including
-  the rule for improving on the reference.
+  the rule for improving on the reference, and the candidate roster and tuning
+  budget the [matrix](docs/experiments.md) proposes.
 - Before final evaluation, record the build and the rationale for choosing it.
 - Before distribution, agree on hosting, license terms and release approval.
 
