@@ -89,7 +89,7 @@ uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predi
 ```
 
 This creates `runs/demo-070.json` exclusively. Pick a new name to repeat it.
-The report is `schema_version` 2 and includes aggregate counts with their
+The report is `schema_version` 3 and includes aggregate counts with their
 numerators and denominators, wrong items by reason, the review queue size,
 the gate, timestamp, platform, Python version, project seed, threshold,
 candidate revision and SHA-256 values of both inputs and lockfiles. Add
@@ -101,3 +101,96 @@ source of supplied predictions. The scorer cannot verify training provenance.
 For a model run, retain checkpoint, tokenizer, rules and data hashes, the
 training command, hardware and per-epoch results alongside the report in
 private storage. Follow [the evidence guide](evidence.md) for the public summary.
+
+## Run lineage
+
+Every report also carries a `lineage` block and a `fingerprint`, so a result can
+be traced to the code, inputs and rules behind it. The fingerprint digests the
+whole report except its timestamp, so two runs of the same inputs at the same
+revision produce the same value.
+
+```sh
+uv run --locked python -m sym_model lineage runs/first.json runs/second.json
+```
+
+This reports `reproduced` and names every field the two records disagree on, so
+a changed input shows up as `sha256.notes` and a changed rule set as
+`lineage.rule_set` or `lineage.label_schema`. Those two digests cover the reader
+contract, the error reasons, the annotation policy version and the label set.
+
+It takes two aggregate run records and nothing else, so two stray JSON objects
+are rejected rather than called reproduced. The fingerprint is printed back, so
+a record whose fingerprint is not a digest is not a record either. Each
+record's own fingerprint is recomputed into `verified`, and a hand-edited record
+keeps its stored value and fails that check.
+
+Only declared field names are ever echoed, and values never are. An unexpected
+key is reported as its parent path and never descended into, whether it appears
+in one record or in both with different values, because the key name could
+itself be private. The declared names are the report's own fields, including
+`METRIC_FIELDS`, which a test pins against the scorer's real output so a new
+metric cannot quietly become unnameable.
+
+A result exists at four points, and `--stage` declares which one a report
+describes: `raw`, `filtered`, `exported` or `quantized`. The metrics separate
+raw from filtered counts on their own; no scorer can tell an exported or
+quantized artifact from the checkpoint, so the caller states it.
+
+`--mode exploratory` is the default. It records whatever provenance exists and
+lists the rest under `lineage.missing`, which keeps dev scoring usable while a
+candidate is still being explored. `--mode decision` refuses to score while
+anything remains in `lineage.missing` or `lineage.conflicts`, so an incomplete
+or contradicted record can never stand in for a decision. Only field names reach
+that refusal, never a supplied value.
+
+Supply what the scorer cannot observe with `--lineage PATH`. Each required field
+has a declared shape, so a truthy placeholder is a gap rather than evidence: a
+digest must be 64 hex characters, a revision 40, `epochs` a nonempty history of
+`epoch` and `dev_loss`, `configuration.seed` an integer, `hardware` an object
+naming device, platform and machine, and `training_command` an argument list of
+at least two tokens.
+
+| Declared field | Checked against |
+| --- | --- |
+| `data_manifest.notes` | SHA-256 of the notes actually scored |
+| `outputs.predictions` | SHA-256 of the predictions actually scored |
+| `data_manifest.split` | `dev`, the only split a research comparison scores |
+| `configuration.seed` | One of the predeclared seeds, by its shape |
+| `filters.threshold` | The `--threshold` the run was scored at |
+| `filters.post_processing` | The occurrence then confidence order the scorer assumes |
+| `rules.label_schema`, `rules.rule_set` | The digests computed above |
+| `checkpoint.revision`, `tokenizer.revision` | The candidate's pinned revision, or each other |
+
+The seed is checked against the set the
+[matrix](experiments.md#seeds-and-variability) declares, not against one value,
+so a finalist replicate at 2029 or 3511 records in decision mode while an
+undeclared seed stays a gap. The lock keeps the primary seed alone; the
+replicates belong to one sweep, not to the project's own determinism, and
+`project_seed` in the report is still the lock's.
+
+[The lock](../models.lock.toml) pairs each model revision with its tokenizer
+revision, so both fields must name it. Without a pinned candidate they still
+have to agree with each other, which keeps the pair intact for a fixture run.
+
+Those bindings are what tie a record to its own run: an output hash naming
+different predictions, a threshold the filters never used or a rule digest from
+another policy version is a conflict, not a pass. `export` and `quantization`
+are required for a built artifact.
+
+**The record publishes safe values only.** The sidecar is never copied into the
+report. Keys are the declared paths, so an unlisted key cannot reach a report
+even as a name, and the whole sidecar is digested under `run.sha256` so private
+storage can be matched back. `hardware` and `training_command` are required but
+published as digests alone, because a device name can identify a machine and a
+command line can hold a private path or a credential; `epochs` is published as a
+count, with per-epoch losses left in private storage. Keep real manifests
+private; [`examples/lineage.json`](../examples/lineage.json) is invented, and
+its bound digests are real so the fixture decision run can be reproduced.
+
+What the scorer still cannot verify: the sidecar remains a declaration. The
+checkpoint, tokenizer, manifest, configuration, export and quantization digests
+are recorded as given, `export.runtime` and `quantization.method` are short
+labels no check can confirm, and nothing here proves a checkpoint was trained on
+the data the manifest names. See
+[the experiment matrix](experiments.md) for what a cell holds constant before
+any of this is recorded.

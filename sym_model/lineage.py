@@ -1,0 +1,285 @@
+"""Connect an aggregate run record to the code, inputs and rules that produced it.
+
+An exploratory run records whatever provenance exists, so dev scoring keeps
+working while a candidate is still being explored. A decision run must carry all
+of it, in the right shape, agreeing with the run actually scored, and is refused
+otherwise, so incomplete evidence is never promoted silently.
+
+Nothing here reads a model. A training run declares what the scorer cannot
+observe in a sidecar, and only two things happen to that sidecar: fields the
+scorer can check are checked against the real inputs, and nothing else is
+published. Free text and any unlisted key are linked by digest, never copied,
+because a training command can hold a private path or a credential and a
+manifest can hold note text or a writer identifier.
+"""
+
+import hashlib
+import json
+import re
+
+from . import SEED
+from .evaluation import METRIC_FIELDS, REASONS
+from .projections import ORDERED_KINDS, POLICY_VERSION, TAGGER_LABELS
+from .records import KINDS, MAX_CHARS
+
+SCHEMA_VERSION = 3
+MODES = ("exploratory", "decision")
+# The primary seed comes from the lock. The two finalist replicates are fixed by
+# the experiment matrix, before any score, and are declared here rather than in
+# the lock: they belong to one sweep, not to the project's own determinism.
+REPLICATE_SEEDS = (2029, 3511)
+SEEDS = (SEED, *REPLICATE_SEEDS)
+# A result exists at four points. The metrics block separates raw counts
+# (``unfiltered_*``) from filtered ones; only the caller knows which artifact
+# produced the predictions, so the stage is declared rather than inferred.
+STAGES = ("raw", "filtered", "exported", "quantized")
+# The scorer expects both filters to have already run, in this order.
+POST_PROCESSING = ["occurrence", "confidence"]
+# A research comparison scores development predictions. A separate evaluator
+# opens the sealed tests under the frozen protocol, never this scorer.
+SPLITS = ("dev",)
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_REVISION = re.compile(r"[0-9a-f]{40}")
+
+# Dotted sidecar paths a decision run must supply and the shape each must hold.
+# ``hardware`` and ``argv`` are structural, so a placeholder string cannot stand
+# in for them, and both are published as a digest only: a device name can
+# identify a machine and a command line can hold a private path or a credential.
+# A ``label`` is a short name the scorer cannot verify at all; see the protocol.
+SHAPES: dict[str, str] = {
+    "checkpoint.revision": "revision",
+    "checkpoint.sha256": "digest",
+    "tokenizer.revision": "revision",
+    "tokenizer.sha256": "digest",
+    "data_manifest.split": "split",
+    "data_manifest.sha256": "digest",
+    "data_manifest.notes": "digest",
+    "epochs": "history",
+    "configuration.seed": "seed",
+    "configuration.sha256": "digest",
+    "filters.threshold": "threshold",
+    "filters.post_processing": "post_processing",
+    "rules.label_schema": "digest",
+    "rules.rule_set": "digest",
+    "hardware": "hardware",
+    "training_command": "argv",
+    "outputs.predictions": "digest",
+}
+# An exported or quantized result also has to say how it was built.
+STAGE_SHAPES: dict[str, dict[str, str]] = {
+    "exported": {"export.runtime": "label", "export.sha256": "digest"},
+    "quantized": {
+        "export.runtime": "label",
+        "export.sha256": "digest",
+        "quantization.method": "label",
+        "quantization.sha256": "digest",
+    },
+}
+# Fields that differ between two reproductions of the same run.
+VOLATILE = frozenset({"created_at", "fingerprint"})
+RECORD_FIELDS = frozenset(
+    {
+        "schema_version",
+        "created_at",
+        "source_revision",
+        "python",
+        "platform",
+        "machine",
+        "project_seed",
+        "candidate",
+        "base_revision",
+        "threshold",
+        "sha256",
+        "dropped_invalid_predictions",
+        "lineage",
+        "metrics",
+        "fingerprint",
+    }
+)
+
+
+def canonical(value: object) -> str:
+    """One byte sequence per value, independent of field order."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(*parts: object) -> str:
+    return hashlib.sha256(canonical(parts).encode()).hexdigest()
+
+
+def label_schema() -> str:
+    """Moves when the label set, the kind order or the annotation policy moves."""
+    return _digest(POLICY_VERSION, ORDERED_KINDS, TAGGER_LABELS)
+
+
+def rule_set() -> str:
+    """Moves when the reader contract or the error reasons move."""
+    return _digest(MAX_CHARS, sorted(KINDS), REASONS)
+
+
+def _shapes(stage: str) -> dict[str, str]:
+    return {**SHAPES, **STAGE_SHAPES.get(stage, {})}
+
+
+def at(run: object, path: str) -> object:
+    """Follow a dotted path into a sidecar, or ``None`` where it does not lead."""
+    for key in path.split("."):
+        if not isinstance(run, dict):
+            return None
+        run = run.get(key)
+    return run
+
+
+def _valid(kind: str, value: object) -> bool:
+    """Reject a truthy placeholder standing in for real evidence."""
+    match kind:
+        case "digest" | "revision":
+            pattern = _DIGEST if kind == "digest" else _REVISION
+            return isinstance(value, str) and pattern.fullmatch(value) is not None
+        case "split":
+            return value in SPLITS
+        case "seed":
+            # A predeclared seed, so a replicate is recordable and an
+            # undeclared seed is not. See docs/experiments.md.
+            return value in SEEDS and type(value) is int
+        case "threshold":
+            return (
+                isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= 1
+            )
+        case "post_processing":
+            return value == POST_PROCESSING
+        case "history":
+            return (
+                isinstance(value, list)
+                and bool(value)
+                and all(
+                    isinstance(e, dict)
+                    and type(e.get("epoch")) is int
+                    and type(e.get("dev_loss")) in (int, float)
+                    for e in value
+                )
+            )
+        case "hardware":
+            return isinstance(value, dict) and all(
+                isinstance(value.get(key), str) and bool(value[key].strip())
+                for key in ("device", "platform", "machine")
+            )
+        case "argv":
+            return (
+                isinstance(value, list)
+                and len(value) >= 2
+                and all(isinstance(token, str) and bool(token.strip()) for token in value)
+            )
+        case _:
+            return isinstance(value, str) and bool(value.strip())
+
+
+def missing(stage: str, run: object, revision: str | None) -> tuple[str, ...]:
+    """Name every provenance field a decision run lacks or fills with a placeholder."""
+    gaps = [] if revision else ["source_revision"]
+    gaps += [f"run.{p}" for p, kind in _shapes(stage).items() if not _valid(kind, at(run, p))]
+    return tuple(gaps)
+
+
+def conflicts(stage: str, run: object, bindings: dict[str, object]) -> tuple[str, ...]:
+    """Name declared fields that contradict the run actually being scored."""
+    shapes = _shapes(stage)
+    return tuple(
+        f"run.{path}"
+        for path, expected in bindings.items()
+        if _valid(shapes[path], value := at(run, path)) and value != expected
+    )
+
+
+def summary(stage: str, run: object) -> dict[str, object] | None:
+    """Publish safe values only. Unsafe material is linked by digest, never copied.
+
+    Keys are the declared dotted paths, so an unlisted key cannot reach a report
+    even as a name. The whole sidecar is digested so private storage can be
+    matched back to this record.
+    """
+    if not isinstance(run, dict):
+        return None
+    safe: dict[str, object] = {"sha256": _digest(run)}
+    for path, kind in _shapes(stage).items():
+        value = at(run, path)
+        if not _valid(kind, value):
+            continue
+        if kind in ("hardware", "argv"):
+            value = _digest(value)
+        elif kind == "history":
+            assert isinstance(value, list)
+            value = len(value)  # Per-epoch losses stay in private storage.
+        safe[path] = value
+    return safe
+
+
+def describe(
+    *,
+    mode: str,
+    stage: str,
+    run: object,
+    revision: str | None,
+    bindings: dict[str, object],
+) -> dict[str, object]:
+    return {
+        "mode": mode,
+        "stage": stage,
+        "label_schema": label_schema(),
+        "rule_set": rule_set(),
+        "post_processing": POST_PROCESSING,
+        "run": summary(stage, run),
+        "missing": list(missing(stage, run, revision)),
+        "conflicts": list(conflicts(stage, run, bindings)),
+    }
+
+
+def fingerprint(report: dict[str, object]) -> str:
+    """Digest everything in a report that two reproductions must share."""
+    return _digest({key: value for key, value in report.items() if key not in VOLATILE})
+
+
+# Every field name this project puts in a report. A comparison names only these.
+KNOWN: frozenset[str] = (
+    RECORD_FIELDS
+    | {"notes", "predictions", "models.lock.toml", "uv.lock"}
+    | {"mode", "stage", "label_schema", "rule_set", "post_processing"}
+    | {"run", "missing", "conflicts", "sha256"}
+    | set(SHAPES)
+    | {path for extra in STAGE_SHAPES.values() for path in extra}
+    | set(METRIC_FIELDS)
+)
+
+
+def is_record(value: object) -> bool:
+    """A comparison needs two real run records, so two stray objects are not reproduced.
+
+    The fingerprint is printed back, so it has to be a digest and not free text.
+    """
+    return (
+        isinstance(value, dict)
+        and value.keys() == RECORD_FIELDS
+        and value["schema_version"] == SCHEMA_VERSION
+        and _valid("digest", value["fingerprint"])
+    )
+
+
+def changed(before: object, after: object, path: str = "") -> list[str]:
+    """Name the fields two run records disagree on, ignoring volatile ones."""
+    if isinstance(before, dict) and isinstance(after, dict):
+        names: list[str] = []
+        # An unexpected key name could itself be private, whether it appears in
+        # one record or in both, so such a difference is reported as its parent
+        # and never descended into. Only declared names are echoed.
+        stray = bool((before.keys() ^ after.keys()) - (VOLATILE if not path else set()))
+        for key in before.keys() & after.keys():
+            if not path and key in VOLATILE:
+                continue
+            if key not in KNOWN:
+                stray = stray or before[key] != after[key]
+                continue
+            names += changed(before[key], after[key], f"{path}.{key}" if path else str(key))
+        if stray:
+            names.append(path or "record")
+        return sorted(names)
+    return [] if before == after else [path]

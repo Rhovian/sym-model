@@ -113,6 +113,73 @@ transitive ones through `gliner2[train]`, since the tagger family needs the
 converter too. Details and the per-candidate budgets are in
 [the window contract](tokenization.md).
 
+### 2026-12-22 · Predeclared the matrix and made runs traceable
+
+**Status and scope** · Fixture work for
+[issue 23](https://github.com/Rhovian/sym-model/issues/23). No candidate was
+trained and no weights were loaded, so nothing here is a dev measurement. The
+matrix is a proposal: [the experiment protocol](experiments.md).
+
+**Decision** · The comparison was written before any score exists. Primary seed
+1729 with 2029 and 3511 held for finalists; nested subsets at 800, 2,000 and
+5,000 with a declared ×2.5 rule for anything larger; data, dev criteria, tuning
+budget and post-processing held constant; the positive-only against
+absent-event supervision question answered within one tagger at matched error
+budgets, because `span_targets` drops absent mentions and a cross-family
+comparison would confound the two. Intervals come from a cluster bootstrap over
+writers or template families, and zero observed errors report a rule-of-three
+upper bound over clusters rather than zero.
+
+**Provenance** · Base revision `2ead3d7`; macOS Darwin 25.6.0 `arm64`, Python
+3.14.11, no ML extra. Reports are `schema_version` 3 and carry a `lineage` block
+and a `fingerprint` over everything but the timestamp, so the new
+`python -m sym_model lineage` command names the fields two records disagree on.
+Two runs of one fixture reproduced identically, and editing a note category
+reported `sha256.notes` with the three `ramble` metrics. A hand-edited record
+fails the recomputed fingerprint, and two stray JSON objects are rejected rather
+than called reproduced. Regenerate with the commands in
+[Contributing](../CONTRIBUTING.md#local-checks) and
+[the protocol](protocol.md#run-lineage).
+
+**Publishing only safe summaries** · A first version copied the sidecar into the
+aggregate record, which put invented note text, a writer identifier, a private
+path and a credential straight into a public report. The record now publishes
+declared paths only, with free text and unlisted keys linked by digest, the
+whole sidecar digested under `run.sha256`, and per-epoch losses reduced to a
+count. Comparison reports declared field names only. An unexpected key is named
+by its parent and never descended into, in one record or in both, and a record
+whose fingerprint is free text rather than a digest is rejected outright, since
+that field is printed back.
+
+**Recording a finalist replicate** · Binding the seed to the lock's 1729
+contradicted the two replicate seeds the matrix fixes, so a finalist run could
+not be recorded at all. The seed is now checked against the declared set
+`(1729, 2029, 3511)`, held in code rather than the lock: the replicates belong
+to one sweep, not to the project's determinism. An undeclared seed is still a
+gap, so a quietly reseeded result cannot enter a comparison. Model and tokenizer
+revisions are now bound together as well, to the candidate's pinned revision or,
+for a fixture run, to each other.
+
+**Refusing incomplete evidence** · A first version accepted any truthy value, so
+`"recorded"` satisfied every required field and an output hash naming different
+predictions passed. Each field now has a declared shape, and the fields the
+scorer can check are bound to the run actually scored: the notes and prediction
+digests, the dev split, the seed, the threshold, the post-processing order, both
+rule digests and a pinned candidate's revision. A decision run is refused while
+anything is missing or contradicted, including a source revision made null by a
+dirty checkout, while exploratory scoring records the gaps and keeps working.
+
+**Gaps** · The sidecar is still a declaration for everything the scorer cannot
+recompute: the checkpoint, tokenizer, manifest, configuration, export and
+quantization digests are recorded as given, `export.runtime` and
+`quantization.method` are unverifiable labels, and nothing proves a checkpoint
+was trained on the data its manifest names. Cluster resampling needs writer or
+template metadata that no manifest carries yet.
+Intervals, paired tests and the matched-budget threshold search are declared
+here and implemented by issues 4 and 5. The tuning budget of twelve
+configurations is unmeasured, and targets, the roster and the false-event
+ruling remain owner decisions.
+
 ## What to record for the next decision
 
 Add a dated entry here or link a reviewed research note. Include the question,

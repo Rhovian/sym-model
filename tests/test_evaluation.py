@@ -1,6 +1,6 @@
 import unittest
 
-from sym_model.evaluation import Finding, evaluate
+from sym_model.evaluation import METRIC_FIELDS, Finding, evaluate
 from sym_model.records import Note, Prediction, RecordError, Span
 
 # Only offsets, kinds and the category reach the scorer. The texts are invented.
@@ -138,3 +138,11 @@ class EvaluationTest(unittest.TestCase):
         for threshold in (-0.1, 1.01, float("nan")):
             with self.assertRaises(RecordError):
                 evaluate(notes({}), drafts(), threshold)
+
+
+class MetricFieldsTest(unittest.TestCase):
+    def test_declared_fields_match_the_report(self) -> None:
+        # The lineage comparison names only declared fields, so a metric added
+        # here without a name there would be reported as its parent instead.
+        scores = evaluate(notes({TEA: True}), drafts(TEA), 0.5)
+        self.assertEqual(tuple(scores.metrics), METRIC_FIELDS)

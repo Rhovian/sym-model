@@ -12,6 +12,35 @@ type Metrics = dict[str, float | int | str | None]
 UNRESOLVED = ("unresolved_overlaps", "unresolved_unlabeled")
 # Every wrong item falls in exactly one reason.
 REASONS = ("false_events", "wrong_kinds", *UNRESOLVED)
+# Every field `evaluate` reports, in order. A test pins this against the real
+# output; the lineage comparison uses it to tell a known field from a stray key.
+METRIC_FIELDS: tuple[str, ...] = (
+    "notes",
+    "wrong_notes",
+    "wrong_note_rate",
+    "exact_notes",
+    "exact_note_rate",
+    "found",
+    "items",
+    "recall",
+    "ramble_found",
+    "ramble_items",
+    "ramble_recall",
+    "missed_items",
+    "wrong_items",
+    *REASONS,
+    "drafts_on_empty_notes",
+    "suppressed_by_occurrence",
+    "suppressed_expected_mentions",
+    "unfiltered_found",
+    "unfiltered_recall",
+    "unfiltered_wrong_items",
+    "unfiltered_wrong_notes",
+    "dropped_predictions",
+    "review_queue",
+    "unresolved",
+    "gate",
+)
 
 
 @dataclass(frozen=True)

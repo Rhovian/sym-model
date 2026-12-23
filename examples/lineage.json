@@ -1,0 +1,52 @@
+{
+  "_comment": "Invented provenance for the fixture decision run. The digests under checkpoint, tokenizer, configuration, export and quantization are placeholders; data_manifest.notes, outputs.predictions and the rules digests are real and bound to examples/notes.jsonl, examples/predictions.jsonl and the current label schema and rule set. Keep a real sidecar in private storage.",
+  "checkpoint": {
+    "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
+    "step": 1200,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "tokenizer": {
+    "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
+    "window": 7999,
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "data_manifest": {
+    "split": "dev",
+    "subset": 800,
+    "notes": "2a448ae1dd63f5697b41ed306e7342b75430de7d34195bb998b00515c56c5e5a",
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "epochs": [
+    {"epoch": 1, "train_loss": 0.91, "dev_loss": 0.74},
+    {"epoch": 2, "train_loss": 0.52, "dev_loss": 0.61},
+    {"epoch": 3, "train_loss": 0.38, "dev_loss": 0.66}
+  ],
+  "configuration": {
+    "supervision": "absent_events",
+    "seed": 1729,
+    "selected_epoch": 2,
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "filters": {
+    "threshold": 0.7,
+    "post_processing": ["occurrence", "confidence"]
+  },
+  "rules": {
+    "label_schema": "3787644db518aa35da577899dc5274c27c07a2a96eb17ed948022fd9e353e87b",
+    "rule_set": "f4b5cbbe9ea9acb466365ee3aedde15d0ce53e6fc6b524d023bfee160768f0bc"
+  },
+  "hardware": {"device": "cpu", "platform": "Darwin", "machine": "arm64", "threads": 4},
+  "training_command": ["uv", "run", "--locked", "--extra", "ml", "python", "-m", "sym_model.smoke"],
+  "outputs": {
+    "predictions": "658da9959d229deeca26de3288f6fc735c30309a5b79033bfb28cb91a7366118"
+  },
+  "export": {
+    "runtime": "onnxruntime 1.28.0",
+    "opset": 20,
+    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "quantization": {
+    "method": "dynamic int8",
+    "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+  }
+}
