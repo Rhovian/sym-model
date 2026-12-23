@@ -1,0 +1,3 @@
+{"id":"train-1","category":"mixed","text":"Tea and toast this morning again, then rice at noon.","spans":[{"kind":"drink","start":0,"end":3,"had":true}]}
+{"id":"train-2","category":"single","text":"Ginger tea helped the headache settle before lunch.","spans":[]}
+{"id":"train-3","category":"empty","text":"Nothing today.","spans":[]}
