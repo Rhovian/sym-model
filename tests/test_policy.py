@@ -19,43 +19,35 @@ ROOT = Path(__file__).resolve().parents[1]
 PAIN = "Tea, no chest pain."
 TEA = Span("drink", 0, 3)
 PAIN_SPAN = Span("symptom", 8, 18)
-# The guide's documented surface form for every policy fixture, in offset order.
-# Those rows carry no claim fields, so each reads back as a v1 claim.
+#: Each mention a fixture is expected to hold, in offset order.
+type Rows = dict[str, tuple[tuple[str, str, Claim], ...]]
+# The guide's documented surface form for every policy fixture. Those rows carry
+# no claim fields, so a false reads back as a generalized absence and a true as
+# the writer's own affirmation.
 SURFACES: Rows = {
-    "pair-plan": (("drink", "tea", False), ("drink", "tea", True)),
-    "pair-negation": (("drink", "Tea", True), ("symptom", "chest pain", False)),
-    "compound-nested": (("drink", "Green tea", True), ("food", "toast", False)),
-    "dose-time": (("medication", "paracetamol", True), ("medication", "dose", False)),
-    "other-speaker": (("drink", "water", True),),
-    "planted": (("drink", "ginger tea", True),),
-    "uncertain": (("symptom", "mild headache", True), ("drink", "coffee", False)),
-    "variants": (("food", "yoghurt", True), ("food", "yogurt", True)),
+    "pair-plan": (("drink", "tea", ABSENT), ("drink", "tea", AFFIRMED)),
+    "pair-negation": (("drink", "Tea", AFFIRMED), ("symptom", "chest pain", ABSENT)),
+    "compound-nested": (("drink", "Green tea", AFFIRMED), ("food", "toast", ABSENT)),
+    "dose-time": (("medication", "paracetamol", AFFIRMED), ("medication", "dose", ABSENT)),
+    "other-speaker": (("drink", "water", AFFIRMED),),
+    "planted": (("drink", "ginger tea", AFFIRMED),),
+    "uncertain": (("symptom", "mild headache", AFFIRMED), ("drink", "coffee", ABSENT)),
+    "variants": (("food", "yoghurt", AFFIRMED), ("food", "yogurt", AFFIRMED)),
 }
 # Every claim example's surface form and full claim, in offset order.
 CLAIMS: Rows = {
     "correction": (
-        ("food", "toast", "writer", "retracted"),
-        ("food", "cereal", "writer", "affirmed"),
+        ("food", "toast", Claim(assertion="retracted")),
+        ("food", "cereal", AFFIRMED),
     ),
     "repeat": (
-        ("drink", "tea", "writer", "planned"),
-        ("drink", "tea", "writer", "skipped"),
-        ("drink", "tea", "writer", "affirmed"),
+        ("drink", "tea", Claim(assertion="planned")),
+        ("drink", "tea", Claim(assertion="skipped")),
+        ("drink", "tea", AFFIRMED),
     ),
-    "uncertain": (("food", "rice", "writer", "uncertain"),),
-    "other-subject": (
-        ("food", "soup", "other", "affirmed"),
-        ("drink", "water", "writer", "affirmed"),
-    ),
+    "uncertain": (("food", "rice", Claim(assertion="uncertain")),),
+    "other-subject": (("food", "soup", Claim("other")), ("drink", "water", AFFIRMED)),
 }
-
-# Each fixture, its expected slices and the claim fields its rows can pin. A v1
-# row names an occurrence, a 1.1.0 row names the claim itself.
-type Rows = dict[str, tuple[tuple[object, ...], ...]]
-FIXTURES: tuple[tuple[str, Rows, tuple[str, ...]], ...] = (
-    ("examples/policy.jsonl", SURFACES, ("occurred",)),
-    ("examples/events.jsonl", CLAIMS, ("subject", "assertion")),
-)
 #: No kind has a target, which is also what a note with nothing to draft projects to.
 EMPTY: dict[str, list[tuple[int, int]]] = dict.fromkeys(ORDERED_KINDS, [])
 
@@ -80,9 +72,8 @@ STAGES: tuple[Callable[[dict[str, Note]], object], ...] = (
 
 class ProjectionTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.fixtures = {path: read_notes((ROOT / path).read_bytes()) for path, _, _ in FIXTURES}
-        self.notes = self.fixtures["examples/policy.jsonl"]
-        self.claims = self.fixtures["examples/events.jsonl"]
+        self.notes = read_notes((ROOT / "examples/policy.jsonl").read_bytes())
+        self.claims = read_notes((ROOT / "examples/events.jsonl").read_bytes())
 
     def test_label_order_covers_every_kind_and_state(self) -> None:
         # A kind added to the reader must reach the exported label order.
@@ -92,18 +83,16 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(len(set(TAGGER_LABELS)), len(TAGGER_LABELS))
 
     def test_fixture_mentions_slice_the_quoted_text_and_round_trip(self) -> None:
-        for path, expected, fields in FIXTURES:
-            notes = self.fixtures[path]
+        for notes, expected in ((self.notes, SURFACES), (self.claims, CLAIMS)):
             self.assertEqual(notes.keys(), expected.keys())
             for key, note in notes.items():
-                with self.subTest(fixture=path, note=key):
+                with self.subTest(note=key):
                     spans = sorted(note.events.items(), key=lambda item: item[0].start)
-                    sliced = tuple(
-                        (s.kind, note.text[s.start : s.end], *(getattr(c, f) for f in fields))
-                        for s, c in spans
-                    )
+                    sliced = tuple((s.kind, note.text[s.start : s.end], c) for s, c in spans)
                     self.assertEqual(sliced, expected[key])
-                    if not unexpressible(note, "tagger"):
+                    # Whether the 17 labels can carry this note is decided from the
+                    # expected claims, never from the helper the tagger refuses by.
+                    if all(c.occurred is not None for _, _, c in expected[key]):
                         labels = tagger_labels(note)
                         self.assertEqual(len(labels), len(note.text))
                         self.assertEqual(decode_tagger(labels), note.mentions)

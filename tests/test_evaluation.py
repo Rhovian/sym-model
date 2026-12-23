@@ -10,8 +10,7 @@ TEA, RICE, TOAST = Span("drink", 0, 3), Span("food", 4, 8), Span("food", 8, 13)
 PAIN, INSIDE, AROUND = Span("symptom", 8, 18), Span("symptom", 14, 18), Span("symptom", 5, 18)
 # "I planned tea, skipped it, then had tea" repeats one word with two outcomes.
 PLANNED, DRANK = Span("drink", 10, 13), Span("drink", 36, 39)
-# A third kind drafted at one boundary pair, which some gold labels twice.
-OTHER_KIND = Span("symptom", 0, 3)
+OTHER_KIND = Span("symptom", 0, 3)  # a third kind drafted at a labeled mention
 # Claims with no occurrence. One the writer hedged, one whose subject the
 # annotator could not establish, and one that was never the writer's.
 HEDGED, UNKNOWN, NOT_MINE = Claim(assertion="uncertain"), Claim("unknown"), Claim("other")
@@ -150,8 +149,6 @@ CASES = (
 
 class EvaluationTest(unittest.TestCase):
     def test_metrics(self) -> None:
-        # The vectors alone would not catch a pending count moved into the reasons,
-        # which leaves every number identical, so the partition sum is asserted too.
         self.assertFalse(set(REASONS) & set(PENDING))
         for name, gold, predictions, threshold, expected in CASES:
             with self.subTest(name):
