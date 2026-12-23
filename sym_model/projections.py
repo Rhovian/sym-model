@@ -1,10 +1,15 @@
-"""Project gold mentions onto both candidate families under annotation guide v1."""
+"""Project gold mentions onto both candidate families under annotation guide v1.
+
+Both vocabularies are fixed by the candidates, not by the policy, so a claim
+either fits one or is reported as lost. Neither projection edits a claim to make
+it fit.
+"""
 
 from collections.abc import Sequence
 
-from .records import Note, RecordError, Span
+from .records import Claim, Note, RecordError, Span, disjoint
 
-POLICY_VERSION = "1.0.0"
+POLICY_VERSION = "1.1.0"
 ORDERED_KINDS: tuple[str, ...] = ("symptom", "food", "drink", "medication")
 OUTSIDE = "O"
 TAGGER_LABELS: tuple[str, ...] = (
@@ -18,12 +23,43 @@ TAGGER_LABELS: tuple[str, ...] = (
 )
 
 
+FAMILIES = ("tagger", "span")
+
+
+def unexpressible(note: Note, family: str) -> tuple[tuple[int, int], ...]:
+    """Mention ranges a family's vocabulary cannot carry at all, in offset order.
+
+    A tagger has no label for an occurrence the note leaves unavailable. The span
+    family keeps positives only, so every other claim is dropped. Either way the
+    loss is reported from the gold, which still holds the claim, rather than
+    taken by overwriting it. Collapsing the reason behind an absence is lossy
+    too, but the mention survives as absent, so it is not listed here. See
+    [the policy](../docs/annotation.md#what-a-projection-cannot-express).
+
+    Gold two mentions of which share a code point is refused here as the reader
+    refuses it, so neither family can be asked what it would do with input the
+    other family's adapter rejects.
+    """
+    if family not in FAMILIES:
+        raise RecordError("unknown model family")
+    disjoint(note.events)
+
+    def lost(claim: Claim) -> bool:
+        return claim.occurred is None if family == "tagger" else claim.drafted is not True
+
+    return tuple(sorted(span.range for span, claim in note.events.items() if lost(claim)))
+
+
 def tagger_labels(note: Note) -> list[str]:
     """One label per original code point.
 
-    Disjoint gold keeps this total. A hand-built Note that overlaps is silently
-    flattened here, so build gold through read_notes, which rejects overlap.
+    Disjoint gold keeps this total, and a hand-built Note that overlaps is
+    refused here exactly as the reader refuses it, rather than one mention
+    overwriting another's labels. A claim the 17 labels cannot express is
+    refused too, rather than labeled `absent` for a writer who never said so.
     """
+    if unexpressible(note, "tagger"):
+        raise RecordError("the tagger labels cannot express an unavailable occurrence")
     labels = [OUTSIDE] * len(note.text)
     for span, had in note.mentions.items():
         state = "present" if had else "absent"
@@ -53,12 +89,17 @@ def decode_tagger(labels: Sequence[str]) -> dict[Span, bool]:
 
 
 def span_targets(note: Note) -> dict[str, list[tuple[int, int]]]:
-    """Span models learn positive mentions, so absent mentions do not survive this family.
+    """Span models learn drafted mentions, so nothing else survives this family.
 
-    Targets are ordered by start so a training run does not inherit gold file order.
+    The loss is by design and is reported by `unexpressible(note, "span")`, which
+    a caller preparing training data is expected to record and which refuses the
+    overlapping gold this family would otherwise accept where the tagger adapter
+    does not. Targets are ordered by start so a training run does not inherit
+    gold file order.
     """
+    unexpressible(note, "span")
     targets: dict[str, list[tuple[int, int]]] = {kind: [] for kind in ORDERED_KINDS}
-    for span in sorted(note.mentions, key=lambda span: span.start):
-        if note.mentions[span]:
-            targets[span.kind].append((span.start, span.end))
+    for span in sorted(note.events, key=lambda span: span.start):
+        if note.events[span].drafted:
+            targets[span.kind].append(span.range)
     return targets

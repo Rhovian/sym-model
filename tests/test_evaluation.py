@@ -1,7 +1,8 @@
 import unittest
+from collections.abc import Mapping
 
 from sym_model.evaluation import Finding, evaluate
-from sym_model.records import Note, Prediction, RecordError, Span
+from sym_model.records import ABSENT, AFFIRMED, Claim, Note, Prediction, RecordError, Span
 
 # Only offsets, kinds and the category reach the scorer. The texts are invented.
 TEA, RICE, TOAST = Span("drink", 0, 3), Span("food", 4, 8), Span("food", 8, 13)
@@ -11,6 +12,8 @@ PAIN, INSIDE, AROUND = Span("symptom", 8, 18), Span("symptom", 14, 18), Span("sy
 PLANNED, DRANK = Span("drink", 10, 13), Span("drink", 36, 39)
 # One boundary pair under two kinds with opposite labels, plus a third kind drafted on it.
 CONFLICT, OTHER_KIND = {TEA: True, Span("food", 0, 3): False}, Span("symptom", 0, 3)
+# Claims with no occurrence: one the writer hedged, one that was never theirs.
+HEDGED, NOT_MINE = Claim(assertion="uncertain"), Claim("other")
 
 
 def _text(value: float | int | str | None) -> str:
@@ -18,8 +21,12 @@ def _text(value: float | int | str | None) -> str:
     return "-" if value is None else f"{value:g}" if isinstance(value, float) else str(value)
 
 
-def notes(mentions: dict[Span, bool], category: str = "mixed") -> dict[str, Note]:
-    return {"a": Note(category, "invented note", mentions)}
+def notes(mentions: Mapping[Span, bool | Claim], category: str = "mixed") -> dict[str, Note]:
+    """A bare flag is a v1 mention: absent records no reason for an absence."""
+    claims = {
+        s: m if isinstance(m, Claim) else AFFIRMED if m else ABSENT for s, m in mentions.items()
+    }
+    return {"a": Note(category, "invented note", claims)}
 
 
 def drafts(*spans: Span, had: bool = True, score: float = 1) -> dict[str, list[Prediction]]:
@@ -30,7 +37,10 @@ RAMBLE = notes({TEA: True, RICE: False}, "ramble")
 HIT = Prediction(TEA, True, 0.7)
 REPEATED = {"a": [HIT, HIT, Prediction(RICE, False, 1), Prediction(RICE, True, 0.69)]}
 OVERLAPS = notes({TEA: True, PAIN: False})
-TWO_NOTES = {"a": Note("ramble", "first", {TEA: True}), "b": Note("single", "second", {TEA: True})}
+TWO_NOTES = {
+    "a": Note("ramble", "first", {TEA: AFFIRMED}),
+    "b": Note("single", "second", {TEA: AFFIRMED}),
+}
 KIND_AND_EXTRA = {
     "a": [Prediction(Span("food", 0, 3), True, 1), Prediction(RICE, True, 1)],
     "b": [Prediction(TEA, True, 1)],
@@ -39,7 +49,8 @@ KIND_AND_EXTRA = {
 # Cases assert the whole vector against the header, so a rename fails. Order is documented only.
 COLUMNS = """notes wrong_notes wrong_note_rate exact_notes exact_note_rate found items recall
     ramble_found ramble_items ramble_recall missed_items wrong_items false_events wrong_kinds
-    unresolved_overlaps unresolved_unlabeled drafts_on_empty_notes suppressed_by_occurrence
+    wrong_subjects unresolved_overlaps unresolved_unlabeled unresolved_mentions
+    unresolved_annotations drafts_on_empty_notes suppressed_by_occurrence
     suppressed_expected_mentions unfiltered_found unfiltered_recall unfiltered_wrong_items
     unfiltered_wrong_notes dropped_predictions review_queue unresolved gate"""
 
@@ -49,70 +60,80 @@ CASES = (
         RAMBLE,
         REPEATED,
         0.7,
-        "1 0 0 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 1 0 1 1 1 1 0 0 0 undecided",
+        "1 0 0 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 1 0 1 1 1 1 0 0 0 undecided",
     ),
     (
         "equality at the threshold admits the negative draft",
         RAMBLE,
         REPEATED,
         0.69,
-        "1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 1 0 1 1 1 1 0 1 0 pending_ruling",
+        "1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 0 0 0 1 0 1 1 1 1 0 1 0 pending_ruling",
     ),
     (
         "a wrong kind and an unlabeled draft differ",
         TWO_NOTES,
         KIND_AND_EXTRA,
         0.0,
-        "2 1 0.5 1 0.5 1 2 0.5 0 1 0 1 2 0 1 0 1 0 0 0 1 0.5 2 1 0 3 1 blocked",
+        "2 1 0.5 1 0.5 1 2 0.5 0 1 0 1 2 0 1 0 0 1 0 0 0 0 0 1 0.5 2 1 0 3 1 blocked",
     ),
     (
         "containment either way is unresolved",
         OVERLAPS,
         drafts(TEA, INSIDE, AROUND),
         0.0,
-        "1 1 1 0 0 1 1 1 0 0 - 0 2 0 0 2 0 0 0 0 1 1 2 1 0 2 2 blocked",
+        "1 1 1 0 0 1 1 1 0 0 - 0 2 0 0 0 2 0 0 0 0 0 0 1 1 2 1 0 2 2 blocked",
     ),
     (
         "a repeated word scores by offsets, not text or kind",
         notes({PLANNED: False, DRANK: True}, "ramble"),
         drafts(PLANNED, DRANK, score=0.8),
         0.5,
-        "1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 0 0 1 1 1 1 0 1 0 pending_ruling",
+        "1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 0 0 0 0 0 1 1 1 1 0 1 0 pending_ruling",
     ),
     (
         "a labeled negative is a false event under any kind",
         notes({TEA: True, TOAST: False}),
         drafts(Span("symptom", 8, 13)),
         0.0,
-        "1 1 1 0 0 0 1 0 0 0 - 1 1 1 0 0 0 0 0 0 0 0 1 1 0 2 0 pending_ruling",
-    ),
-    (
-        "labels disagreeing at one boundary pair stay unresolved",
-        notes(CONFLICT),
-        drafts(OTHER_KIND),
-        0.0,
-        "1 1 1 0 0 0 1 0 0 0 - 1 1 0 0 1 0 0 0 0 0 0 1 1 0 2 1 blocked",
-    ),
-    (
-        "the opposite label order scores the same",
-        notes(dict(reversed(list(CONFLICT.items())))),
-        drafts(OTHER_KIND),
-        0.0,
-        "1 1 1 0 0 0 1 0 0 0 - 1 1 0 0 1 0 0 0 0 0 0 1 1 0 2 1 blocked",
+        "1 1 1 0 0 0 1 0 0 0 - 1 1 1 0 0 0 0 0 0 0 0 0 0 0 1 1 0 2 0 pending_ruling",
     ),
     (
         "a note with no positives has no denominator and no slice",
         notes({TEA: False}, "empty"),
         drafts(TEA),
         1.0,
-        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 1 0 0 0 - 1 1 0 1 0 pending_ruling",
+        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 1 0 0 0 - 1 1 0 1 0 pending_ruling",
+    ),
+    (
+        # Neither a recall target nor a negative: the claim itself is open.
+        "an unsettled claim is reported rather than guessed",
+        notes({TEA: HEDGED}, "single"),
+        drafts(TEA),
+        0.0,
+        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 1 1 0 0 0 0 - 0 0 0 2 2 blocked",
+    ),
+    (
+        # Pending with nothing drafted is still pending, so it is not an exact note.
+        "an open claim keeps a note out of the exact count without a draft",
+        notes({TEA: HEDGED}, "single"),
+        drafts(),
+        0.0,
+        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 1 0 0 0 0 - 0 0 0 1 1 blocked",
+    ),
+    (
+        # The writer never denied the soup, so this is not a false event.
+        "a draft on another person's item is a wrong subject",
+        notes({TEA: NOT_MINE, RICE: True}),
+        drafts(TEA, RICE),
+        0.0,
+        "1 1 1 0 0 1 1 1 0 0 - 0 1 0 0 1 0 0 0 0 0 0 0 1 1 1 1 0 1 0 pending_ruling",
     ),
     (
         "a confident draft called absent on a real mention is queued once",
         notes({TEA: True}, "single"),
         drafts(TEA, had=False),
         0.5,
-        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 1 1 1 1 0 0 0 1 0 undecided",
+        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 0 1 1 1 1 0 0 0 1 0 undecided",
     ),
 )
 
@@ -133,6 +154,13 @@ class EvaluationTest(unittest.TestCase):
         )
         # A discarded malformed output is unexplained, so the run cannot pass.
         self.assertEqual(evaluate(RAMBLE, REPEATED, 0.7, dropped=1).metrics["gate"], "blocked")
+
+    def test_invalid_gold_stops_the_run_whatever_the_order(self) -> None:
+        # Two kinds on one range is unrepresentable gold rather than a
+        # contradictory prediction, and the scorer refuses it as the reader does.
+        for order in (CONFLICT, dict(reversed(list(CONFLICT.items())))):
+            with self.subTest(first=next(iter(order)).kind), self.assertRaises(RecordError):
+                evaluate(notes(order), drafts(OTHER_KIND), 0.0)
 
     def test_invalid_threshold(self) -> None:
         for threshold in (-0.1, 1.01, float("nan")):

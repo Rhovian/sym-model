@@ -8,8 +8,9 @@ from sym_model.projections import (
     decode_tagger,
     span_targets,
     tagger_labels,
+    unexpressible,
 )
-from sym_model.records import KINDS, Note, RecordError, Span, read_notes
+from sym_model.records import ABSENT, AFFIRMED, KINDS, Claim, Note, RecordError, Span, read_notes
 
 ROOT = Path(__file__).resolve().parents[1]
 PAIN = "Tea, no chest pain."
@@ -28,8 +29,29 @@ SURFACES = {
 }
 
 
-def pair(*mentions: tuple[Span, bool]) -> dict[str, Note]:
-    return {"n": Note("mixed", PAIN, dict(mentions))}
+# Every claim example's documented surface form and claim, in offset order.
+CLAIMS = {
+    "correction": (
+        ("food", "toast", "writer", "retracted"),
+        ("food", "cereal", "writer", "affirmed"),
+    ),
+    "repeat": (
+        ("drink", "tea", "writer", "planned"),
+        ("drink", "tea", "writer", "skipped"),
+        ("drink", "tea", "writer", "affirmed"),
+    ),
+    "uncertain": (("food", "rice", "writer", "uncertain"),),
+    "other-subject": (
+        ("food", "soup", "other", "affirmed"),
+        ("drink", "water", "writer", "affirmed"),
+    ),
+}
+
+
+def pair(*mentions: tuple[Span, bool | Claim]) -> dict[str, Note]:
+    """One invented note. A bare flag is the v1 claim: affirmed, or absent with no reason."""
+    claims = {s: m if isinstance(m, Claim) else AFFIRMED if m else ABSENT for s, m in mentions}
+    return {"n": Note("mixed", PAIN, claims)}
 
 
 class ProjectionTest(unittest.TestCase):
@@ -59,12 +81,62 @@ class ProjectionTest(unittest.TestCase):
     def test_adjacent_mentions_of_one_kind_stay_separate(self) -> None:
         # Same kind and state, so only the beginning prefix separates the two mentions.
         # decode_tagger also consumes predicted labels, which the reader never screens.
-        note = Note("mixed", "Teatea", {Span("drink", 0, 3): True, Span("drink", 3, 6): True})
+        note = Note(
+            "mixed", "Teatea", dict.fromkeys((Span("drink", 0, 3), Span("drink", 3, 6)), AFFIRMED)
+        )
         self.assertEqual(decode_tagger(tagger_labels(note)), note.mentions)
 
     def test_unknown_label_is_refused(self) -> None:
         with self.assertRaises(RecordError):
             decode_tagger(["B-drink-maybe"])
+
+    def test_claim_examples_slice_the_text_the_guide_quotes(self) -> None:
+        notes = read_notes((ROOT / "examples/events.jsonl").read_bytes())
+        self.assertEqual(notes.keys(), CLAIMS.keys())
+        for key, note in notes.items():
+            ordered = sorted(note.events.items(), key=lambda item: item[0].start)
+            with self.subTest(note=key):
+                self.assertEqual(
+                    tuple(
+                        (s.kind, note.text[s.start : s.end], c.subject, c.assertion)
+                        for s, c in ordered
+                    ),
+                    CLAIMS[key],
+                )
+
+    def test_claims_project_or_report_their_loss(self) -> None:
+        notes = read_notes((ROOT / "examples/events.jsonl").read_bytes())
+        hedged, others, repeat = notes["uncertain"], notes["other-subject"], notes["repeat"]
+        # The 17 labels have no cell for an unavailable occurrence, so both the
+        # writer's hedge and another person's item are refused, not flattened.
+        for note in (hedged, others):
+            with self.subTest(lost=unexpressible(note, "tagger")), self.assertRaises(RecordError):
+                tagger_labels(note)
+        self.assertEqual(unexpressible(hedged, "tagger"), ((10, 14),))
+        self.assertEqual(unexpressible(others, "tagger"), ((8, 12),))
+        # An absence still projects; only its reason collapses, and the gold keeps it.
+        self.assertEqual(tagger_labels(repeat)[8], "B-drink-absent")
+        self.assertEqual(repeat.events[Span("drink", 8, 11)].assertion, "planned")
+        # The span family keeps drafted mentions only and names what it dropped.
+        self.assertEqual(span_targets(others)["drink"], [(20, 25)])
+        self.assertEqual(unexpressible(repeat, "span"), ((8, 11), (21, 24)))
+        with self.assertRaises(RecordError):
+            unexpressible(repeat, "both")
+
+    def test_invalid_gold_is_refused_by_every_stage(self) -> None:
+        # Two kinds on one range would overwrite each other in any stage keyed on
+        # the range, so each refuses it the way the reader does.
+        clash = pair((TEA, True), (Span("food", 0, 3), False))
+        stages = (
+            lambda: agreement(clash, clash),
+            lambda: tagger_labels(clash["n"]),
+            lambda: span_targets(clash["n"]),
+            lambda: unexpressible(clash["n"], "tagger"),
+            lambda: unexpressible(clash["n"], "span"),
+        )
+        for index, stage in enumerate(stages):
+            with self.subTest(stage=index), self.assertRaises(RecordError):
+                stage()
 
     def test_span_family_keeps_positives_only(self) -> None:
         plan = self.notes["pair-plan"]

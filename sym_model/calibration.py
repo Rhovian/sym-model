@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .projections import POLICY_VERSION
-from .records import Note, RecordError, read_notes
+from .records import Claim, Note, RecordError, disjoint, read_notes
 
 type Counts = dict[str, int]
 FIELDS = (
@@ -26,11 +26,16 @@ FIELDS = (
 )
 
 
-def _offsets(note: Note) -> dict[tuple[int, int], tuple[str, bool]]:
-    return {(span.start, span.end): (span.kind, had) for span, had in note.mentions.items()}
+def _claims(note: Note) -> dict[tuple[int, int], tuple[str, Claim]]:
+    """Keyed on the range, which is the mention's identity in every stage.
+
+    Two kinds on one range would collapse into a single entry, so this refuses
+    the same invalid gold the reader does rather than counting one of them.
+    """
+    return disjoint(note.events)
 
 
-def _touching(start: int, end: int, other: dict[tuple[int, int], tuple[str, bool]]) -> bool:
+def _touching(start: int, end: int, other: dict[tuple[int, int], tuple[str, Claim]]) -> bool:
     """Both passes report their own disputed edges, so the counts do not depend on order."""
     return any(start < right and left < end for left, right in other)
 
@@ -44,14 +49,16 @@ def agreement(first: dict[str, Note], second: dict[str, Note]) -> Counts:
     for key, note in first.items():
         if note.text != second[key].text:
             raise RecordError("calibration passes must share the original note text")
-        mine, theirs = _offsets(note), _offsets(second[key])
-        for (start, end), (kind, had) in mine.items():
+        mine, theirs = _claims(note), _claims(second[key])
+        for (start, end), (kind, claim) in mine.items():
             other = theirs.get((start, end))
             if other is None:
                 counts["boundary_conflicts" if _touching(start, end, theirs) else "only_first"] += 1
             elif other[0] != kind:
                 counts["kind_conflicts"] += 1
-            elif other[1] != had:
+            elif other[1] != claim:
+                # The whole claim, so one pass hedging where the other did not is
+                # a disagreement rather than a mention the other never marked.
                 counts["occurrence_conflicts"] += 1
             else:
                 counts["agreed"] += 1

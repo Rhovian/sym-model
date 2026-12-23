@@ -1,0 +1,4 @@
+{"id": "correction", "category": "mixed", "text": "Had toast, no wait, cereal.", "spans": [{"kind": "food", "start": 4, "end": 9, "assertion": "retracted", "had": false}, {"kind": "food", "start": 20, "end": 26, "assertion": "affirmed"}]}
+{"id": "repeat", "category": "mixed", "text": "Planned tea, skipped tea, then had tea.", "spans": [{"kind": "drink", "start": 8, "end": 11, "assertion": "planned"}, {"kind": "drink", "start": 21, "end": 24, "assertion": "skipped"}, {"kind": "drink", "start": 35, "end": 38, "assertion": "affirmed"}]}
+{"id": "uncertain", "category": "mixed", "text": "Maybe ate rice.", "spans": [{"kind": "food", "start": 10, "end": 14, "assertion": "uncertain"}]}
+{"id": "other-subject", "category": "mixed", "text": "Mum had soup; I had water.", "spans": [{"kind": "food", "start": 8, "end": 12, "subject": "other", "assertion": "affirmed"}, {"kind": "drink", "start": 20, "end": 25, "assertion": "affirmed"}]}
