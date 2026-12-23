@@ -18,6 +18,7 @@ from .lineage import (
     SCHEMA_VERSION,
     STAGES,
     at,
+    canonical,
     changed,
     describe,
     fingerprint,
@@ -48,11 +49,27 @@ def source_revision() -> str | None:
     return None
 
 
+def load_json(path: Path) -> object:
+    """Read JSON a digest can be taken over.
+
+    `canonical` rejects what JSON decoding accepts but digesting cannot carry:
+    NaN, Infinity, an overflowing literal such as 1e400, and an oversized
+    integer. Catching it here keeps those inputs on the safe diagnostic path
+    instead of raising out of the fingerprint later.
+    """
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        canonical(value)
+    except ValueError:
+        raise RecordError("expected finite JSON in a run record or provenance sidecar") from None
+    return value
+
+
 def read_lineage(path: Path | None) -> dict[str, object] | None:
     """Read the sidecar holding provenance the scorer cannot observe."""
     if path is None:
         return None
-    supplied = json.loads(path.read_text(encoding="utf-8"))
+    supplied = load_json(path)
     if not isinstance(supplied, dict):
         raise RecordError("expected a JSON object of run provenance")
     return supplied
@@ -60,16 +77,17 @@ def read_lineage(path: Path | None) -> dict[str, object] | None:
 
 def run(args: argparse.Namespace) -> dict[str, object]:
     if args.command == "lineage":
-        records = [json.loads(path.read_text(encoding="utf-8")) for path in args.records]
+        records = [load_json(path) for path in args.records]
         if not all(is_record(record) for record in records):
             raise RecordError("expected two aggregate run records")
+        before, after = (record for record in records if isinstance(record, dict))
         # A hand-edited record no longer digests to its own fingerprint.
-        verified = [fingerprint(record) == record["fingerprint"] for record in records]
-        fields = changed(*records)
+        verified = [fingerprint(record) == record["fingerprint"] for record in (before, after)]
+        fields = changed(before, after)
         return {
             "reproduced": not fields and all(verified),
             "verified": verified,
-            "fingerprint": [record["fingerprint"] for record in records],
+            "fingerprint": [record["fingerprint"] for record in (before, after)],
             "changed": fields,
         }
     if args.command in ("prepare", "tokenizers"):
@@ -86,12 +104,6 @@ def run(args: argparse.Namespace) -> dict[str, object]:
 
     outputs = args.predictions.read_bytes()
     predictions, dropped = read_predictions(outputs, notes)
-    scores = evaluate(notes, predictions, args.threshold, dropped=dropped)
-    if args.review:
-        # Note ids and offsets. The caller chose a path outside the checkout.
-        with args.review.open("x", encoding="utf-8") as file:
-            json.dump([dataclasses.asdict(f) for f in scores.queue], file, indent=2)
-            file.write("\n")
     candidate = CANDIDATES.get(args.candidate)
     revision = source_revision()
     supplied = read_lineage(args.lineage)
@@ -120,7 +132,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         bindings=bindings,
     )
     if args.mode == "decision" and (provenance["missing"] or provenance["conflicts"]):
-        # Never let incomplete or contradicted evidence stand in for a decision.
+        # Refuse before scoring and before writing the review queue, so a
+        # corrected retry still finds its own review path free.
         # Only field names reach this message, never a supplied value.
         faults = [
             f"{label}: {names}"
@@ -131,6 +144,13 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             if names
         ]
         raise RecordError(f"decision run {', '.join(faults)}")
+
+    scores = evaluate(notes, predictions, args.threshold, dropped=dropped)
+    if args.review:
+        # Note ids and offsets. The caller chose a path outside the checkout.
+        with args.review.open("x", encoding="utf-8") as file:
+            json.dump([dataclasses.asdict(f) for f in scores.queue], file, indent=2)
+            file.write("\n")
     report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "created_at": datetime.now(UTC).isoformat(),
@@ -192,8 +212,6 @@ def main() -> None:
         print(json.dumps(run(args), indent=2, allow_nan=False))
     except RecordError as exc:
         parser.error(str(exc))
-    except json.JSONDecodeError, UnicodeDecodeError:
-        parser.error("expected a JSON run record or provenance sidecar")
     except FileExistsError:
         parser.error("run or review file already exists, choose another name")
     except OSError:

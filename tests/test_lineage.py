@@ -1,5 +1,6 @@
 import hashlib
 import unittest
+from pathlib import Path
 
 from sym_model import SEED
 from sym_model.evaluation import REASONS
@@ -24,6 +25,23 @@ from sym_model.records import KINDS, MAX_CHARS
 
 HEX = "a" * 64
 REV = "b" * 40
+# Every path a decision run must carry, named rather than derived from `missing`.
+REQUIRED = tuple(
+    f"run.{path}"
+    for group, fields in (
+        ("checkpoint", ("revision", "sha256")),
+        ("tokenizer", ("revision", "sha256")),
+        ("data_manifest", ("split", "sha256", "notes")),
+        ("", ("epochs",)),
+        ("configuration", ("seed", "sha256")),
+        ("filters", ("threshold", "post_processing", "context", "kinds")),
+        ("training", ("revision", "uv_lock", "environment")),
+        ("rules", ("label_schema", "rule_set")),
+        ("", ("hardware", "training_command")),
+        ("outputs", ("predictions",)),
+    )
+    for path in (f"{group}.{f}" if group else f for f in fields)
+)
 BUILD = {
     "export": {"runtime": "onnxruntime", "sha256": HEX},
     "quantization": {"method": "dynamic int8", "sha256": HEX},
@@ -37,7 +55,13 @@ def sidecar(**changes: object) -> dict[str, object]:
         "data_manifest": {"split": "dev", "sha256": HEX, "notes": HEX},
         "epochs": [{"epoch": 1, "dev_loss": 0.5}],
         "configuration": {"seed": 1729, "sha256": HEX},
-        "filters": {"threshold": 0.7, "post_processing": POST_PROCESSING},
+        "filters": {
+            "threshold": 0.7,
+            "post_processing": POST_PROCESSING,
+            "context": HEX,
+            "kinds": HEX,
+        },
+        "training": {"revision": REV, "uv_lock": HEX, "environment": HEX},
         "rules": {"label_schema": HEX, "rule_set": HEX},
         "hardware": {"device": "cpu", "platform": "Darwin", "machine": "arm64"},
         "training_command": ["uv", "run", "--locked", "python", "-m", "sym_model.smoke"],
@@ -62,8 +86,10 @@ class ProvenanceTest(unittest.TestCase):
             ("quantized", {**sidecar(), **BUILD}, "abc", ()),
             # A clean commit is itself provenance, so a dirty tree cannot decide.
             ("quantized", {**sidecar(), **BUILD}, None, ("source_revision",)),
-            # Every placeholder is rejected, so the gaps match an absent sidecar.
-            ("filtered", placeholders, "abc", missing("filtered", {}, "abc")),
+            # Every placeholder is rejected. The expected gaps are named here, not
+            # computed by `missing`, so dropping a required path is still caught.
+            ("filtered", placeholders, "abc", REQUIRED),
+            ("filtered", {}, "abc", REQUIRED),
             ("filtered", sidecar(epochs=[]), "abc", ("run.epochs",)),
             (
                 "filtered",
@@ -94,11 +120,11 @@ class ProvenanceTest(unittest.TestCase):
         for stage, run, revision, gaps in cases:
             with self.subTest(stage=stage, revision=revision):
                 self.assertEqual(missing(stage, run, revision), gaps)
-                # Exploratory scoring records the same gaps instead of refusing.
-                described = describe(
-                    mode="exploratory", stage=stage, run=run, revision=revision, bindings={}
-                )
-                self.assertEqual(described["missing"], list(gaps))
+        # Exploratory scoring records the gaps once instead of refusing.
+        described = describe(
+            mode="exploratory", stage="filtered", run={}, revision=None, bindings={}
+        )
+        self.assertEqual(described["missing"], ["source_revision", *REQUIRED])
 
     def test_declared_evidence_must_match_the_run_scored(self) -> None:
         # Defect: an output hash, threshold or rule digest naming a different run.
@@ -151,14 +177,36 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual(published["training_command"], again["training_command"])
         self.assertNotEqual(published["training_command"], private)
         self.assertEqual(published["epochs"], 1)  # a count, not per-epoch losses
+        # A build label is bounded and single line, and is published as a digest.
+        for bad in ("/Users/secret/key.pem", "tok=abc123", "onnx\nruntime", "x" * 65, ""):
+            with self.subTest(label=bad[:12]):
+                built = {**run, **BUILD, "export": {"runtime": bad, "sha256": HEX}}
+                self.assertIn("run.export.runtime", missing("exported", built, "abc"))
+        shown = summary("quantized", {**run, **BUILD})
+        assert shown is not None
+        self.assertNotEqual(shown["export.runtime"], BUILD["export"]["runtime"])
         self.assertEqual(published["configuration.seed"], 1729)
         self.assertIsNone(summary("filtered", "not an object"))
 
-    def test_digests_cover_the_whole_declared_contract(self) -> None:
-        # A digest that omitted one input would call a changed rule set reproduced.
+    def test_digests_cover_the_constants_and_the_rule_sources(self) -> None:
+        # Defect: a rule digest over constants alone, which leaves a changed word
+        # boundary, classification predicate or policy text undetected.
+        root = Path(__file__).resolve().parents[1]
+
+        def files(*names: str) -> list[str]:
+            return [hashlib.sha256((root / n).read_bytes()).hexdigest() for n in names]
+
         for computed, parts in (
-            (label_schema(), (POLICY_VERSION, ORDERED_KINDS, TAGGER_LABELS)),
-            (rule_set(), (MAX_CHARS, sorted(KINDS), REASONS)),
+            (
+                label_schema(),
+                (POLICY_VERSION, ORDERED_KINDS, TAGGER_LABELS)
+                + (files("sym_model/projections.py", "docs/annotation.md"),),
+            ),
+            (
+                rule_set(),
+                (MAX_CHARS, sorted(KINDS), REASONS)
+                + (files("sym_model/records.py", "sym_model/evaluation.py"),),
+            ),
         ):
             with self.subTest(parts=len(parts)):
                 expected = hashlib.sha256(canonical(list(parts)).encode()).hexdigest()
@@ -187,11 +235,14 @@ class ProvenanceTest(unittest.TestCase):
         # Two stray objects are not a reproduction, and the fingerprint is
         # printed back, so free text in that field is not a record either.
         stub = dict.fromkeys(RECORD_FIELDS, 1) | {"schema_version": SCHEMA_VERSION}
+        blocks: dict[str, object] = dict.fromkeys(("sha256", "lineage", "metrics"), {})
         self.assertFalse(is_record({}))
         self.assertFalse(is_record(dict.fromkeys(RECORD_FIELDS, 1)))
         self.assertFalse(is_record(stub))  # fingerprint 1 is not a digest
         self.assertFalse(is_record(stub | {"fingerprint": "writer w-0031 said: Tea, no toast."}))
-        self.assertTrue(is_record(stub | {"fingerprint": HEX}))
+        # The substantive blocks must be objects, not the integer 1.
+        self.assertFalse(is_record(stub | {"fingerprint": HEX}))
+        self.assertTrue(is_record(stub | {"fingerprint": HEX} | blocks))
 
 
 if __name__ == "__main__":

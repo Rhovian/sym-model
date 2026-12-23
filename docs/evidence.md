@@ -143,7 +143,10 @@ than called reproduced. Regenerate with the commands in
 
 **Publishing only safe summaries** · A first version copied the sidecar into the
 aggregate record, which put invented note text, a writer identifier, a private
-path and a credential straight into a public report. The record now publishes
+path and a credential straight into a public report. A later one still copied
+`export.runtime` and `quantization.method` verbatim, so a credential or a
+multiline value supplied as a build label reached stdout and the saved report;
+both are now bounded single-line tokens, published as digests. The record now publishes
 declared paths only, with free text and unlisted keys linked by digest, the
 whole sidecar digested under `run.sha256`, and per-epoch losses reduced to a
 count. Comparison reports declared field names only. An unexpected key is named
@@ -160,6 +163,32 @@ gap, so a quietly reseeded result cannot enter a comparison. Model and tokenizer
 revisions are now bound together as well, to the candidate's pinned revision or,
 for a fixture run, to each other.
 
+**Scorer provenance is not training provenance** · The record described only the
+process that scored the predictions, so a checkpoint trained at another commit,
+lock or ML version passed a decision run with no training declaration at all,
+and `filters.post_processing` named only the scorer's own two filters while the
+context and kind filters that actually produced the predictions went unnamed. A
+decision run now declares `training.revision`, `training.uv_lock`,
+`training.environment`, `filters.context` and `filters.kinds`. The scorer
+verifies none of them; requiring the declaration is the whole of what it can do.
+
+**Rule digests now cover the rule sources** · Digesting only the constants left a
+changed word-boundary predicate, a changed classification predicate, or
+annotation policy text edited without a version bump completely undetected, so a
+sidecar from the old rules passed at the new revision. `rule_set` now digests
+`records.py` and `evaluation.py`, `label_schema` digests `projections.py` and
+the annotation policy. Any edit to those four files invalidates a recorded
+sidecar, which is the conservative direction and keeps a change to the shared
+reader or label format from passing silently through #1, #2 or #3.
+
+**Refusing before any effect** · A refused decision run had already scored and
+written the private review queue, so a corrected retry failed to create it at
+the same path, contradicting the documented order. The check now runs after the
+inputs are read and before anything is scored or written. Separately, `NaN`,
+`Infinity`, `1e400` and oversized integer literals are all accepted by JSON
+decoding and none can be digested; they now take the project's ordinary
+diagnostic path instead of raising out of the fingerprint.
+
 **Refusing incomplete evidence** · A first version accepted any truthy value, so
 `"recorded"` satisfied every required field and an output hash naming different
 predictions passed. Each field now has a declared shape, and the fields the
@@ -168,6 +197,36 @@ digests, the dev split, the seed, the threshold, the post-processing order, both
 rule digests and a pinned candidate's revision. A decision run is refused while
 anything is missing or contradicted, including a source revision made null by a
 dirty checkout, while exploratory scoring records the gaps and keeps working.
+
+**Clean-commit reproduction** · Run at source revision
+`deb35d37a20b8eb1cfeb36c39f9933b952c64adb` on a clean checkout, macOS Darwin
+25.6.0 `arm64`, Python 3.14.11, no ML extra. The exact pair:
+
+```sh
+uv run --locked python -m sym_model evaluate \
+  examples/notes.jsonl examples/predictions.jsonl \
+  --candidate fixture --threshold 0.70 \
+  --mode decision --stage quantized --lineage examples/lineage.json   # twice
+uv run --locked python -m sym_model lineage first.json second.json
+```
+
+Both runs exited 0 with `lineage.missing` and `lineage.conflicts` empty, and the
+comparison reported `reproduced: true`, `verified: [true, true]`, `changed: []`
+at fingerprint `4cacd28a5747b49a3923e5730fbfb2abed961c5a8f705f1fb06b0958cbc1b0d1`,
+while the two timestamps differed. Aggregates: 3 notes, 0 wrong notes, 3 exact
+notes, 2 of 2 items found, recall 1.0, `ramble_recall` null, all four wrong-item
+reasons 0, 1 suppressed by occurrence, 2 unfiltered wrong items, review queue 0,
+unresolved 0, `gate: undecided`. The finalist replicate seeds recorded in the
+same mode at fingerprints `c8dca8e5…` (2029) and `e4229a43…` (3511), each
+differing from the primary only in `lineage.run.configuration.seed` and
+`lineage.run.sha256`; an undeclared seed was refused.
+
+That reproduction predates the review fixes in this entry, so it is historical:
+it establishes that a decision run reproduces from a clean commit, not that
+today's required fields were present. `examples/lineage.json` has since gained
+the training and upstream-filter declarations and new rule digests, so its
+fingerprints have moved. `test_the_fixture_decision_run_reproduces_from_a_clean_commit`
+re-runs the same pair on any clean checkout and skips on a dirty one.
 
 **Gaps** · The sidecar is still a declaration for everything the scorer cannot
 recompute: the checkpoint, tokenizer, manifest, configuration, export and

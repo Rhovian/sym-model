@@ -16,9 +16,10 @@ manifest can hold note text or a writer identifier.
 import hashlib
 import json
 import re
+from pathlib import Path
 
 from . import SEED
-from .evaluation import METRIC_FIELDS, REASONS
+from .evaluation import REASONS
 from .projections import ORDERED_KINDS, POLICY_VERSION, TAGGER_LABELS
 from .records import KINDS, MAX_CHARS
 
@@ -40,6 +41,8 @@ POST_PROCESSING = ["occurrence", "confidence"]
 SPLITS = ("dev",)
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _REVISION = re.compile(r"[0-9a-f]{40}")
+# A short name, so no path, credential, newline or control character qualifies.
+_LABEL = re.compile(r"[\w][\w .+-]{0,63}")
 
 # Dotted sidecar paths a decision run must supply and the shape each must hold.
 # ``hardware`` and ``argv`` are structural, so a placeholder string cannot stand
@@ -59,6 +62,15 @@ SHAPES: dict[str, str] = {
     "configuration.sha256": "digest",
     "filters.threshold": "threshold",
     "filters.post_processing": "post_processing",
+    # The protocol says the context and kind filters already ran, so the record
+    # has to identify them: the scorer's own two-step list cannot.
+    "filters.context": "digest",
+    "filters.kinds": "digest",
+    # A checkpoint can be scored at a clean checkout it was never trained at,
+    # so the training code and environment are declared separately.
+    "training.revision": "revision",
+    "training.uv_lock": "digest",
+    "training.environment": "digest",
     "rules.label_schema": "digest",
     "rules.rule_set": "digest",
     "hardware": "hardware",
@@ -107,14 +119,30 @@ def _digest(*parts: object) -> str:
     return hashlib.sha256(canonical(parts).encode()).hexdigest()
 
 
+def _source(*names: str) -> list[str]:
+    """Digest the files implementing a rule, so a changed predicate moves with it."""
+    root = Path(__file__).resolve().parents[1]
+    return [hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names]
+
+
 def label_schema() -> str:
-    """Moves when the label set, the kind order or the annotation policy moves."""
-    return _digest(POLICY_VERSION, ORDERED_KINDS, TAGGER_LABELS)
+    """Moves with the label set, the kind order, the policy version or its text."""
+    return _digest(
+        POLICY_VERSION,
+        ORDERED_KINDS,
+        TAGGER_LABELS,
+        _source("sym_model/projections.py", "docs/annotation.md"),
+    )
 
 
 def rule_set() -> str:
-    """Moves when the reader contract or the error reasons move."""
-    return _digest(MAX_CHARS, sorted(KINDS), REASONS)
+    """Moves with the reader contract, the error reasons or either predicate."""
+    return _digest(
+        MAX_CHARS,
+        sorted(KINDS),
+        REASONS,
+        _source("sym_model/records.py", "sym_model/evaluation.py"),
+    )
 
 
 def _shapes(stage: str) -> dict[str, str]:
@@ -171,7 +199,7 @@ def _valid(kind: str, value: object) -> bool:
                 and all(isinstance(token, str) and bool(token.strip()) for token in value)
             )
         case _:
-            return isinstance(value, str) and bool(value.strip())
+            return isinstance(value, str) and _LABEL.fullmatch(value) is not None
 
 
 def missing(stage: str, run: object, revision: str | None) -> tuple[str, ...]:
@@ -205,7 +233,7 @@ def summary(stage: str, run: object) -> dict[str, object] | None:
         value = at(run, path)
         if not _valid(kind, value):
             continue
-        if kind in ("hardware", "argv"):
+        if kind in ("hardware", "argv", "label"):
             value = _digest(value)
         elif kind == "history":
             assert isinstance(value, list)
@@ -239,16 +267,24 @@ def fingerprint(report: dict[str, object]) -> str:
     return _digest({key: value for key, value in report.items() if key not in VOLATILE})
 
 
-# Every field name this project puts in a report. A comparison names only these.
-KNOWN: frozenset[str] = (
-    RECORD_FIELDS
-    | {"notes", "predictions", "models.lock.toml", "uv.lock"}
-    | {"mode", "stage", "label_schema", "rule_set", "post_processing"}
-    | {"run", "missing", "conflicts", "sha256"}
-    | set(SHAPES)
-    | {path for extra in STAGE_SHAPES.values() for path in extra}
-    | set(METRIC_FIELDS)
-)
+# The blocks a comparison walks into, and the declared subfields of each. Nothing
+# else is named: an undeclared key could itself be private, and the metrics are
+# compared as one block rather than inventoried a second time here.
+SUBFIELDS: dict[str, tuple[str, ...]] = {
+    "": tuple(sorted(RECORD_FIELDS - VOLATILE)),
+    "sha256": ("notes", "predictions", "models.lock.toml", "uv.lock"),
+    "lineage": (
+        "mode",
+        "stage",
+        "label_schema",
+        "rule_set",
+        "post_processing",
+        "run",
+        "missing",
+        "conflicts",
+    ),
+    "lineage.run": ("sha256", *SHAPES, *(p for extra in STAGE_SHAPES.values() for p in extra)),
+}
 
 
 def is_record(value: object) -> bool:
@@ -261,25 +297,30 @@ def is_record(value: object) -> bool:
         and value.keys() == RECORD_FIELDS
         and value["schema_version"] == SCHEMA_VERSION
         and _valid("digest", value["fingerprint"])
+        and all(isinstance(value[block], dict) for block in ("sha256", "lineage", "metrics"))
     )
 
 
-def changed(before: object, after: object, path: str = "") -> list[str]:
-    """Name the fields two run records disagree on, ignoring volatile ones."""
-    if isinstance(before, dict) and isinstance(after, dict):
-        names: list[str] = []
-        # An unexpected key name could itself be private, whether it appears in
-        # one record or in both, so such a difference is reported as its parent
-        # and never descended into. Only declared names are echoed.
-        stray = bool((before.keys() ^ after.keys()) - (VOLATILE if not path else set()))
-        for key in before.keys() & after.keys():
-            if not path and key in VOLATILE:
-                continue
-            if key not in KNOWN:
-                stray = stray or before[key] != after[key]
-                continue
-            names += changed(before[key], after[key], f"{path}.{key}" if path else str(key))
-        if stray:
-            names.append(path or "record")
-        return sorted(names)
-    return [] if before == after else [path]
+def changed(before: dict[str, object], after: dict[str, object]) -> list[str]:
+    """Name the declared fields two run records disagree on.
+
+    Volatile fields are excluded by comparing the fingerprints, so two genuine
+    reproductions with different timestamps agree. A difference outside the
+    declared subfields is reported as its block rather than by key name.
+    """
+    if fingerprint(before) == fingerprint(after):
+        return []
+    return sorted(_fields(before, after, ""))
+
+
+def _fields(before: object, after: object, path: str) -> list[str]:
+    if before == after:
+        return []
+    fields = SUBFIELDS.get(path)
+    if fields is None or not isinstance(before, dict) or not isinstance(after, dict):
+        return [path or "record"]
+    names: list[str] = []
+    for field in fields:
+        child = f"{path}.{field}" if path else field
+        names += _fields(before.get(field), after.get(field), child)
+    return names or [path or "record"]

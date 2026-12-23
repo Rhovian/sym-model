@@ -14,14 +14,27 @@ TEA = {"kind": "drink", "start": 0, "end": 3, "had": True}
 TOAST = {"kind": "food", "start": 8, "end": 13, "had": True}
 
 
+def cli(*command: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+    # Keep subprocess output in the given working directory.
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    argv = [sys.executable, "-m", "sym_model", *command]
+    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, env=env)
+
+
 def score(
     notes: str, predictions: str, threshold: str, *extra: str, cwd: Path
 ) -> subprocess.CompletedProcess[str]:
-    # Keep subprocess output in the given working directory.
-    command = [sys.executable, "-m", "sym_model", "evaluate", notes, predictions]
-    command += ["--threshold", threshold, "--candidate", "fixture", *extra]
-    env = {**os.environ, "PYTHONPATH": str(ROOT)}
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, env=env)
+    command = ("evaluate", notes, predictions, "--threshold", threshold)
+    return cli(*command, "--candidate", "fixture", *extra, cwd=cwd)
+
+
+def fixture(work: Path, **changes: object) -> tuple[str, str]:
+    """One labeled note and one confident correct draft, in `work`."""
+    note = {"id": NOTE_ID, "category": "mixed", "text": "Tea, no toast.", "spans": [TEA]}
+    gold, predictions = work / "notes.jsonl", work / "predictions.jsonl"
+    gold.write_text(json.dumps({**note, **changes}) + "\n")
+    predictions.write_text(json.dumps({"id": NOTE_ID, "spans": [dict(TEA, score=0.9)]}) + "\n")
+    return str(gold), str(predictions)
 
 
 class CommandTest(unittest.TestCase):
@@ -37,18 +50,17 @@ class CommandTest(unittest.TestCase):
             )
 
     def test_reports_are_aggregate_and_the_queue_stays_private(self) -> None:
-        note = {"id": NOTE_ID, "category": "mixed", "text": "Tea, no toast."}
         # One hit, one draft on the labeled negative and one malformed span.
         spans = [dict(TEA, score=0.9), dict(TOAST, score=0.9), dict(TEA, end=0, score=0.9)]
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
-            gold = work / "notes.jsonl"
-            gold.write_text(json.dumps({**note, "spans": [TEA, dict(TOAST, had=False)]}) + "\n")
-            predictions = work / "predictions.jsonl"
-            predictions.write_text(json.dumps({"id": NOTE_ID, "spans": spans}) + "\n")
+            gold, predictions = fixture(work, spans=[TEA, dict(TOAST, had=False)])
+            (work / "predictions.jsonl").write_text(
+                json.dumps({"id": NOTE_ID, "spans": spans}) + "\n"
+            )
 
             def run(*extra: str) -> subprocess.CompletedProcess[str]:
-                return score(str(gold), str(predictions), "0.5", *extra, cwd=work)
+                return score(gold, predictions, "0.5", *extra, cwd=work)
 
             for name, success in (("../escape", False), ("trial", True), ("trial", False)):
                 self.assertEqual(run("--record", name).returncode == 0, success)
@@ -67,63 +79,125 @@ class CommandTest(unittest.TestCase):
             for private in ("Tea", "toast", NOTE_ID, str(ROOT)):
                 self.assertNotIn(private, contents)
 
-    def test_a_fixture_run_reproduces_and_a_decision_run_refuses_gaps(self) -> None:
-        note = {"id": NOTE_ID, "category": "mixed", "text": "Tea, no toast.", "spans": [TEA]}
+    def test_a_fixture_run_reproduces_and_detects_a_changed_input(self) -> None:
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
-            gold, predictions = work / "notes.jsonl", work / "predictions.jsonl"
-            gold.write_text(json.dumps(note) + "\n")
-            predictions.write_text(
-                json.dumps({"id": NOTE_ID, "spans": [dict(TEA, score=0.9)]}) + "\n"
-            )
-            inputs = (str(gold), str(predictions))
+            inputs = fixture(work)
 
             def compare(*records: str) -> dict[str, object]:
-                command = [sys.executable, "-m", "sym_model", "lineage", *records]
-                env = {**os.environ, "PYTHONPATH": str(ROOT)}
-                done = subprocess.run(command, cwd=work, capture_output=True, text=True, env=env)
+                done = cli("lineage", *records, cwd=work)
+                self.assertEqual(done.returncode, 0, done.stderr)
                 report: dict[str, object] = json.loads(done.stdout)
                 return report
 
             for name in ("first", "second"):
                 (work / f"{name}.json").write_text(score(*inputs, "0.5", cwd=work).stdout)
-            # The same inputs and rules at the same revision reproduce byte for byte.
-            self.assertEqual(compare("first.json", "second.json")["changed"], [])
-            gold.write_text(json.dumps({**note, "category": "ramble"}) + "\n")
+            # Defect: reporting any pair as reproduced, or never verifying one.
+            same = compare("first.json", "second.json")
+            self.assertEqual(
+                (same["reproduced"], same["verified"], same["changed"]), (True, [True, True], [])
+            )
+
+            fixture(work, category="ramble")
             (work / "edited.json").write_text(score(*inputs, "0.5", cwd=work).stdout)
-            changed = compare("first.json", "edited.json")
-            self.assertIs(changed["reproduced"], False)
-            fields = changed["changed"]
-            assert isinstance(fields, list)
-            self.assertIn("sha256.notes", fields)
+            edited = compare("first.json", "edited.json")
+            # The metrics are one block; the changed input is named exactly.
+            self.assertEqual(
+                (edited["reproduced"], edited["verified"], edited["changed"]),
+                (False, [True, True], ["metrics", "sha256.notes"]),
+            )
 
-            # A decision run states every gap and scores nothing.
-            refused = score(*inputs, "0.5", "--mode", "decision", cwd=work)
+            # Defect: trusting a record's stored fingerprint instead of recomputing.
+            stale = json.loads((work / "first.json").read_text())
+            stale["metrics"]["recall"] = 0.5
+            (work / "stale.json").write_text(json.dumps(stale))
+            tampered = compare("first.json", "stale.json")
+            self.assertEqual(
+                (tampered["reproduced"], tampered["verified"], tampered["changed"]),
+                (False, [True, False], ["metrics"]),
+            )
+
+    def test_a_decision_run_refuses_before_scoring_or_writing_anything(self) -> None:
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            inputs = fixture(work)
+            queue = work / "queue.json"
+            refused = score(*inputs, "0.5", "--mode", "decision", "--review", str(queue), cwd=work)
             self.assertNotEqual(refused.returncode, 0)
-            self.assertIn("run.checkpoint.sha256", refused.stderr)
+            self.assertIn("run.training.revision", refused.stderr)
             self.assertEqual(refused.stdout, "")
+            # Defect: refusing only after the queue is written, so a corrected
+            # retry fails to create it. The refusal must leave the path free.
+            self.assertFalse(queue.exists())
+            self.assertEqual(score(*inputs, "0.5", "--review", str(queue), cwd=work).returncode, 0)
+            self.assertTrue(queue.exists())
 
-            # The fixture sidecar is bound to the example files, so the same
-            # evidence offered for other inputs is contradicted, not accepted.
-            sidecar = ("--lineage", str(ROOT / "examples/lineage.json"), "--stage", "quantized")
-            wrong = score(*inputs, "0.5", "--mode", "decision", *sidecar, cwd=work)
-            self.assertNotEqual(wrong.returncode, 0)
+            # Defect: a non-finite or oversized literal escaping as a traceback.
+            malformed = work / "bad.json"
+            for bad in ('{"epochs": [{"epoch": 1, "dev_loss": NaN}]}', '{"a": 1e400}'):
+                malformed.unlink(missing_ok=True)
+                malformed.write_text(bad)
+                done = score(*inputs, "0.5", "--lineage", str(malformed), cwd=work)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("expected finite JSON", done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
+
+            # Defect: the sidecar's bound fields unchecked at the real binding.
+            # This evidence describes the example files, not these inputs.
+            declared = ("--lineage", str(ROOT / "examples/lineage.json"), "--stage", "quantized")
+            wrong = score(*inputs, "0.5", "--mode", "decision", *declared, cwd=work)
             for field in ("run.outputs.predictions", "run.data_manifest.notes"):
                 self.assertIn(field, wrong.stderr)
-            self.assertEqual(wrong.stdout, "")
+            # Defect: the pinned candidate revision unchecked at the real binding.
+            other = cli(
+                "evaluate",
+                *EXAMPLES,
+                "--threshold",
+                "0.70",
+                "--candidate",
+                "microsoft/deberta-v3-base",
+                "--mode",
+                "decision",
+                *declared,
+                cwd=ROOT,
+            )
+            self.assertIn("run.checkpoint.revision", other.stderr)
+            self.assertIn("run.tokenizer.revision", other.stderr)
 
-            # Offered for the run it really describes, only a dirty tree blocks it.
-            supplied = score(*EXAMPLES, "0.70", "--mode", "decision", *sidecar, cwd=ROOT)
-            if supplied.returncode:
-                # The only field a clean commit would have supplied.
-                self.assertTrue(supplied.stderr.strip().endswith("lacks: ['source_revision']"))
-            else:
-                report = json.loads(supplied.stdout)
-                run = report["lineage"]["run"]
-                self.assertEqual(
-                    (report["lineage"]["missing"], report["lineage"]["conflicts"]), ([], [])
+    @unittest.skipUnless(
+        not subprocess.run(
+            ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True
+        ).stdout.strip(),
+        "a decision run needs a clean checkout, which is itself the provenance",
+    )
+    def test_the_fixture_decision_run_reproduces_from_a_clean_commit(self) -> None:
+        # Defect: a decision run that cannot actually succeed, or whose rule
+        # digests drift from the sources the fixture sidecar pins.
+        sidecar = ("--lineage", str(ROOT / "examples/lineage.json"), "--stage", "quantized")
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name in ("one", "two"):
+                done = cli(
+                    "evaluate",
+                    *EXAMPLES,
+                    "--threshold",
+                    "0.70",
+                    "--candidate",
+                    "fixture",
+                    "--mode",
+                    "decision",
+                    *sidecar,
+                    cwd=ROOT,
                 )
-                self.assertEqual(report["lineage"]["stage"], "quantized")
-                # Only safe values were published out of the sidecar.
-                self.assertEqual(run["epochs"], 3)
-                self.assertNotIn("supervision", json.dumps(report))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                (work / f"{name}.json").write_text(done.stdout)
+            report = json.loads((work / "one.json").read_text())
+            self.assertEqual(
+                (report["lineage"]["missing"], report["lineage"]["conflicts"]), ([], [])
+            )
+            self.assertRegex(report["source_revision"], r"^[0-9a-f]{40}$")
+            compared = json.loads(cli("lineage", "one.json", "two.json", cwd=work).stdout)
+            self.assertEqual(
+                (compared["reproduced"], compared["verified"], compared["changed"]),
+                (True, [True, True], []),
+            )

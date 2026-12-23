@@ -63,7 +63,7 @@ claim absorbs every code change made in between.
 | Data | Same frozen split, same nested subsets, same manifest digests |
 | Dev criteria | Checkpoint by development loss; no checkpoint chosen on a metric |
 | Tuning budget | Twelve configurations per cell, identical search space |
-| Thresholds | Same sweep grid on development predictions |
+| Thresholds | The same declared grid on development predictions |
 | Post-processing | Occurrence filter then confidence filter, in that order |
 | Windows | Each candidate's own clamped budget from [the window contract](tokenization.md) |
 | Labels | One annotation policy version and one label schema per sweep |
@@ -105,6 +105,28 @@ threshold:
 Comparing each arm at its own operating point would report the thresholds, not
 the supervision.
 
+**The grid and the matching rule are fixed here, before any score**, because
+dev counts are discrete and choosing the match afterwards can hand the
+comparison to either arm.
+
+- The grid is `0.50` to `0.95` in steps of `0.01`, the same for every cell and
+  every arm. A threshold outside it is not reportable.
+- At a target budget, each arm takes the **lowest** grid threshold whose dev
+  wrong-note rate does not exceed the target. Lowest, not best, so the choice
+  never depends on recall.
+- **Ties.** Where several thresholds give the same error count, that rule
+  already picks one: the lowest. No recall-aware tie-break exists, deliberately.
+- **No match.** Discrete counts can leave two arms with no common achievable
+  non-trivial rate. Then the comparison at that budget is reported as **no
+  match**, with both achievable rates either side, and the arms are compared on
+  their full trade-off curves instead. A nearest-achievable substitution is not
+  permitted: it reintroduces the choice this rule exists to remove.
+- Trivial operating points, where an arm abstains or drafts on everything, are
+  excluded from matching and reported separately.
+
+The numeric accuracy targets these budgets are eventually read against still
+need owner approval. The grid and the rule do not.
+
 ## Metrics and comparisons
 
 **Primary** · Wrong-note rate and item recall, always reported together and
@@ -118,10 +140,17 @@ four wrong-item reasons, and the `unfiltered_*` counts that say what the filters
 contributed. The scorer has no pass value and this document does not add one.
 
 **Paired comparisons** · Two configurations are compared on the same notes with
-the same denominators, note by note. Wrong-note indicators are compared with
-McNemar's test on the discordant notes; recall differences use a paired
-bootstrap over the clusters below. Report the **difference with its interval**.
-Two overlapping one-sample intervals are not a comparison.
+the same denominators, note by note. Report the **difference with its
+interval**; two overlapping one-sample intervals are not a comparison.
+
+Both primary metrics are tested **at the cluster level**. A note-level McNemar
+test assumes independent pairs, which the clustering below says these notes are
+not: one writer contributing many near-identical discordant notes would count
+each as independent evidence and manufacture significance. So the wrong-note
+difference is tested by a paired cluster bootstrap or a cluster-level
+permutation test over the per-cluster discordance, exactly as the recall
+difference is, and the number of clusters, not notes, is the effective sample
+size that gets reported beside it.
 
 ### Challenge slices
 
@@ -153,6 +182,13 @@ is too narrow.
 rule of three, `3/n` over **clusters**, not notes. Forty clusters holding two
 hundred notes with no wrong note give an upper bound of 7.5 per cent, not the
 1.5 per cent that counting notes would suggest, and never zero.
+
+The approximation has a domain. With one or two clusters `3/n` exceeds 100 per
+cent, which is no bound at all: report it as **no usable bound** with the
+cluster count, rather than a percentage. For an empty slice there is nothing to
+bound, so report `null` alongside the slice size, the same way the scorer
+reports undefined recall. Treat anything under roughly ten clusters as
+indicative only.
 
 Be exact about what that bounds. `3/40 = 7.5%` is a 95 per cent upper bound on
 the **per-cluster rate**: the share of writers or template families that would
