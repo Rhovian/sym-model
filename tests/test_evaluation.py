@@ -10,8 +10,8 @@ TEA, RICE, TOAST = Span("drink", 0, 3), Span("food", 4, 8), Span("food", 8, 13)
 PAIN, INSIDE, AROUND = Span("symptom", 8, 18), Span("symptom", 14, 18), Span("symptom", 5, 18)
 # "I planned tea, skipped it, then had tea" repeats one word with two outcomes.
 PLANNED, DRANK = Span("drink", 10, 13), Span("drink", 36, 39)
-# One boundary pair under two kinds with opposite labels, plus a third kind drafted on it.
-CONFLICT, OTHER_KIND = {TEA: True, Span("food", 0, 3): False}, Span("symptom", 0, 3)
+# A third kind drafted at one boundary pair, which some gold labels twice.
+OTHER_KIND = Span("symptom", 0, 3)
 # Claims with no occurrence. One the writer hedged, one whose subject the
 # annotator could not establish, and one that was never the writer's.
 HEDGED, UNKNOWN, NOT_MINE = Claim(assertion="uncertain"), Claim("unknown"), Claim("other")
@@ -150,11 +150,16 @@ CASES = (
 
 class EvaluationTest(unittest.TestCase):
     def test_metrics(self) -> None:
+        # The vectors alone would not catch a pending count moved into the reasons,
+        # which leaves every number identical, so the partition sum is asserted too.
+        self.assertFalse(set(REASONS) & set(PENDING))
         for name, gold, predictions, threshold, expected in CASES:
             with self.subTest(name):
                 result = evaluate(gold, predictions, threshold).metrics
                 actual = {key: _text(value) for key, value in result.items()}
                 self.assertEqual(actual, dict(zip(COLUMNS.split(), expected.split(), strict=True)))
+                partition = sum(int(actual[reason]) for reason in REASONS)
+                self.assertEqual(partition, result["wrong_items"])
 
     def test_review_queue_and_dropped_outputs(self) -> None:
         # One entry per error, ordered by offsets inside the note.
@@ -178,16 +183,6 @@ class EvaluationTest(unittest.TestCase):
             evaluate(notes({TEA: UNKNOWN}), drafts(), 0).queue,
             (Finding("a", "unknown_subject", TEA),),
         )
-
-    def test_reason_counts_partition_the_wrong_items(self) -> None:
-        # Defect: a pending count folded into the reasons, which would break the
-        # protocol's promise that every wrong item falls in exactly one reason.
-        for name, gold, predictions, threshold, _ in CASES:
-            with self.subTest(name):
-                metrics = evaluate(gold, predictions, threshold).metrics
-                partition = [_text(metrics[reason]) for reason in REASONS]
-                self.assertEqual(sum(map(int, partition)), metrics["wrong_items"])
-                self.assertFalse(set(REASONS) & set(PENDING))
 
     def test_invalid_threshold(self) -> None:
         for threshold in (-0.1, 1.01, float("nan")):

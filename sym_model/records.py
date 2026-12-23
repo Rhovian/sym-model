@@ -107,11 +107,12 @@ class Note:
         }
 
 
-def overlapping(span: Span, ranges: Iterable[tuple[int, int]]) -> bool:
-    """The one definition of two mentions sharing a code point, shared by the
-    reader, the identity index and the scorer's overlap reason, so it cannot
-    drift between them."""
-    return any(span.start < end and start < span.end for start, end in ranges)
+def overlapping(mention: tuple[int, int], ranges: Iterable[tuple[int, int]]) -> bool:
+    """The one definition of two mentions sharing a code point, called by the
+    reader, the identity index, the agreement counts and the scorer, so an
+    exclusive edge cannot come to mean different things in different stages."""
+    start, end = mention
+    return any(start < right and left < end for left, right in ranges)
 
 
 def disjoint(events: dict[Span, Claim]) -> dict[tuple[int, int], tuple[str, Claim]]:
@@ -124,7 +125,7 @@ def disjoint(events: dict[Span, Claim]) -> dict[tuple[int, int], tuple[str, Clai
     """
     indexed: dict[tuple[int, int], tuple[str, Claim]] = {}
     for span, claim in events.items():
-        if overlapping(span, indexed):
+        if overlapping(span.range, indexed):
             raise RecordError("overlapping mention")
         indexed[span.range] = (span.kind, claim)
     return indexed
@@ -231,7 +232,7 @@ def read_notes(data: bytes) -> dict[str, Note]:
                 raise RecordError(f"line {line}, spans[{index}]: {exc}") from None
             # Repeated, nested, crossing and same-offset mentions are unrepresentable
             # gold. Checked per row so the diagnostic can name the offending index.
-            if overlapping(span, (other.range for other in events)):
+            if overlapping(span.range, (other.range for other in events)):
                 raise RecordError(f"line {line}, spans[{index}]: overlapping mention")
             events[span] = claim
         notes[key] = Note(category, text, events)

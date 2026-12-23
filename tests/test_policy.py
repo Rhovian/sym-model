@@ -21,7 +21,7 @@ TEA = Span("drink", 0, 3)
 PAIN_SPAN = Span("symptom", 8, 18)
 # The guide's documented surface form for every policy fixture, in offset order.
 # Those rows carry no claim fields, so each reads back as a v1 claim.
-SURFACES = {
+SURFACES: Rows = {
     "pair-plan": (("drink", "tea", False), ("drink", "tea", True)),
     "pair-negation": (("drink", "Tea", True), ("symptom", "chest pain", False)),
     "compound-nested": (("drink", "Green tea", True), ("food", "toast", False)),
@@ -31,9 +31,8 @@ SURFACES = {
     "uncertain": (("symptom", "mild headache", True), ("drink", "coffee", False)),
     "variants": (("food", "yoghurt", True), ("food", "yogurt", True)),
 }
-# Every claim example's surface form and full claim, in offset order. The v1
-# fixtures above pin the same slices through the occurrence their rows carry.
-CLAIMS = {
+# Every claim example's surface form and full claim, in offset order.
+CLAIMS: Rows = {
     "correction": (
         ("food", "toast", "writer", "retracted"),
         ("food", "cereal", "writer", "affirmed"),
@@ -50,6 +49,13 @@ CLAIMS = {
     ),
 }
 
+# Each fixture, its expected slices and the claim fields its rows can pin. A v1
+# row names an occurrence, a 1.1.0 row names the claim itself.
+type Rows = dict[str, tuple[tuple[object, ...], ...]]
+FIXTURES: tuple[tuple[str, Rows, tuple[str, ...]], ...] = (
+    ("examples/policy.jsonl", SURFACES, ("occurred",)),
+    ("examples/events.jsonl", CLAIMS, ("subject", "assertion")),
+)
 #: No kind has a target, which is also what a note with nothing to draft projects to.
 EMPTY: dict[str, list[tuple[int, int]]] = dict.fromkeys(ORDERED_KINDS, [])
 
@@ -58,12 +64,6 @@ def pair(*mentions: tuple[Span, bool | Claim]) -> dict[str, Note]:
     """One invented note. A bare flag is the v1 claim, affirmed or absent."""
     claims = {s: m if isinstance(m, Claim) else AFFIRMED if m else ABSENT for s, m in mentions}
     return {"n": Note("mixed", PAIN, claims)}
-
-
-def ordered(note: Note) -> list[tuple[str, str, Claim]]:
-    """Each mention's kind, the text it slices and its claim, in offset order."""
-    spans = sorted(note.events.items(), key=lambda item: item[0].start)
-    return [(s.kind, note.text[s.start : s.end], c) for s, c in spans]
 
 
 # Every stage keyed on the mention's identity, each of which must refuse gold the
@@ -80,7 +80,9 @@ STAGES: tuple[Callable[[dict[str, Note]], object], ...] = (
 
 class ProjectionTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.notes = read_notes((ROOT / "examples/policy.jsonl").read_bytes())
+        self.fixtures = {path: read_notes((ROOT / path).read_bytes()) for path, _, _ in FIXTURES}
+        self.notes = self.fixtures["examples/policy.jsonl"]
+        self.claims = self.fixtures["examples/events.jsonl"]
 
     def test_label_order_covers_every_kind_and_state(self) -> None:
         # A kind added to the reader must reach the exported label order.
@@ -89,28 +91,22 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(TAGGER_LABELS[0], "O")
         self.assertEqual(len(set(TAGGER_LABELS)), len(TAGGER_LABELS))
 
-    def test_tagger_round_trip_preserves_offsets_and_occurrence(self) -> None:
-        for key, note in self.notes.items():
-            with self.subTest(note=key):
-                labels = tagger_labels(note)
-                self.assertEqual(len(labels), len(note.text))
-                self.assertEqual(decode_tagger(labels), note.mentions)
-
-    def test_every_fixture_mention_slices_the_text_the_guide_quotes(self) -> None:
-        claims = read_notes((ROOT / "examples/events.jsonl").read_bytes())
-        self.assertEqual((self.notes.keys(), claims.keys()), (SURFACES.keys(), CLAIMS.keys()))
-        for key, note in self.notes.items():
-            with self.subTest(fixture="policy", note=key):
-                # A v1 row pins its slice through the occurrence it carries.
-                self.assertEqual(
-                    tuple((k, text, c.occurred) for k, text, c in ordered(note)), SURFACES[key]
-                )
-        for key, note in claims.items():
-            with self.subTest(fixture="events", note=key):
-                self.assertEqual(
-                    tuple((k, text, c.subject, c.assertion) for k, text, c in ordered(note)),
-                    CLAIMS[key],
-                )
+    def test_fixture_mentions_slice_the_quoted_text_and_round_trip(self) -> None:
+        for path, expected, fields in FIXTURES:
+            notes = self.fixtures[path]
+            self.assertEqual(notes.keys(), expected.keys())
+            for key, note in notes.items():
+                with self.subTest(fixture=path, note=key):
+                    spans = sorted(note.events.items(), key=lambda item: item[0].start)
+                    sliced = tuple(
+                        (s.kind, note.text[s.start : s.end], *(getattr(c, f) for f in fields))
+                        for s, c in spans
+                    )
+                    self.assertEqual(sliced, expected[key])
+                    if not unexpressible(note, "tagger"):
+                        labels = tagger_labels(note)
+                        self.assertEqual(len(labels), len(note.text))
+                        self.assertEqual(decode_tagger(labels), note.mentions)
 
     def test_adjacent_mentions_of_one_kind_stay_separate(self) -> None:
         # Same kind and state, so only the beginning prefix separates the two mentions.
@@ -125,8 +121,8 @@ class ProjectionTest(unittest.TestCase):
             decode_tagger(["B-drink-maybe"])
 
     def test_claims_project_or_report_their_loss(self) -> None:
-        notes = read_notes((ROOT / "examples/events.jsonl").read_bytes())
-        hedged, others, repeat = notes["uncertain"], notes["other-subject"], notes["repeat"]
+        hedged, others = self.claims["uncertain"], self.claims["other-subject"]
+        repeat = self.claims["repeat"]
         # The 17 labels have no cell for an unavailable occurrence, so both the
         # writer's hedge and another person's item are refused, not flattened.
         for note in (hedged, others):
@@ -139,8 +135,8 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual(repeat.events[Span("drink", 8, 11)].assertion, "planned")
         # The span family reports what it dropped beside what it kept, so an empty
         # projection of a wholly unexpressible note cannot read as an empty note.
-        self.assertEqual(span_targets(others).targets["drink"], [(20, 25)])
-        self.assertEqual(span_targets(others).lost, ((8, 12),))
+        water = SpanFamily({**EMPTY, "drink": [(20, 25)]}, ((8, 12),))
+        self.assertEqual(span_targets(others), water)
         self.assertEqual(span_targets(hedged), SpanFamily(EMPTY, ((10, 14),)))
         self.assertEqual(span_targets(repeat).lost, ((8, 11), (21, 24)))
         with self.assertRaises(RecordError):
@@ -149,10 +145,12 @@ class ProjectionTest(unittest.TestCase):
     def test_invalid_gold_is_refused_by_every_stage_in_either_order(self) -> None:
         # Two kinds on one range would overwrite each other in any stage keyed on
         # the range, so each refuses it as the reader does, whichever comes first.
-        for first, second in ((TEA, Span("food", 0, 3)), (Span("food", 0, 3), TEA)):
-            clash = pair((first, True), (second, False))
+        drafted, denied = (TEA, True), (Span("food", 0, 3), False)
+        for mentions in ((drafted, denied), (denied, drafted)):
+            clash = pair(*mentions)
             for index, stage in enumerate(STAGES):
-                with self.subTest(first=first.kind, stage=index), self.assertRaises(RecordError):
+                first = mentions[0][0].kind
+                with self.subTest(first=first, stage=index), self.assertRaises(RecordError):
                     stage(clash)
 
     def test_span_family_keeps_positives_only(self) -> None:

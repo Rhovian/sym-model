@@ -56,7 +56,7 @@ def _reason(span: Span, index: dict[tuple[int, int], tuple[str, Claim]]) -> str:
     labeled = index.get(span.range)
     if labeled is None:
         # A partial overlap, a containment, or labels that disagree at one boundary pair.
-        return "unresolved_overlaps" if overlapping(span, index) else "unresolved_unlabeled"
+        return "unresolved_overlaps" if overlapping(span.range, index) else "unresolved_unlabeled"
     claim = labeled[1]
     if claim.drafted:
         return "wrong_kinds"  # the right mention under the wrong kind
