@@ -48,3 +48,7 @@ wandb/
 !/examples/policy.jsonl
 !/examples/calibration/batch.jsonl
 !/examples/calibration/labels-15.jsonl
+!/examples/splits/train.jsonl
+!/examples/splits/dev.jsonl
+!/examples/splits/test.jsonl
+!/examples/splits/groups.jsonl

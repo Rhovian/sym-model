@@ -1,0 +1,41 @@
+{
+  "attestation_version": 1,
+  "check": "cross_split_duplicates",
+  "created_at": "2026-12-23T00:19:59.029452+00:00",
+  "source_revision": null,
+  "normalization": "nfkc-casefold-word-runs",
+  "shingle_words": 5,
+  "denominator": "min_distinct_shingles",
+  "threshold": 0.5,
+  "splits": [
+    {
+      "name": "train",
+      "notes": 10,
+      "sha256": "979d15465054806196441a01fbb598b6158cff6f11e899cb891ee750f2b8a436"
+    },
+    {
+      "name": "dev",
+      "notes": 3,
+      "sha256": "4821bab8b1ec4ed22d100c4cddec791ac74f91a5240c48f1bc8554ac4bab8abd"
+    },
+    {
+      "name": "test",
+      "notes": 3,
+      "sha256": "a2da0fc17f62013066f99a34cad097800f7f302e894479bcf6bec5725d8b669e"
+    }
+  ],
+  "grouping": {
+    "sha256": "fe28ed9c1df39c1c88f49cf15c028a45bdee1031f2e5b55442e9df8f97d44b2c",
+    "declared_notes": 16,
+    "groups": 19,
+    "crossing_groups": 0,
+    "ungrouped_notes": 0
+  },
+  "leaks": {
+    "exact": 0,
+    "overlap": 0,
+    "grouped": 0,
+    "pairs": 0
+  },
+  "status": "clean"
+}
