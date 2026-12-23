@@ -64,7 +64,8 @@ and counted. Investigate any drops before relying on a report.
    toward `wrong_subjects`. A wrong kind on an otherwise correct positive
    counts toward `wrong_kinds`. Partial overlap or containment needs review
    under `unresolved_overlaps`. A draft touching no label counts toward
-   `unresolved_unlabeled`. Reject overlapping gold before scoring.
+   `unresolved_unlabeled`. Reject overlapping gold before scoring. Those five
+   reasons are the partition, and they sum to `wrong_items`.
 
    A mention whose claim the policy has not settled — the writer's own hedge,
    or a subject the annotator could not identify — is counted per mention under
@@ -75,6 +76,12 @@ and counted. Investigate any drops before relying on a report.
    error counts, and a note holding one is not an exact match. The pending
    decision stays pending, and blocking the gate is a conservative computation
    rather than a ruling.
+
+   `unresolved_mentions` and `unresolved_annotations` are therefore **outside**
+   the wrong-item partition and are reported beside it rather than within it.
+   Both still count toward `unresolved` and so toward a blocked gate. A draft on
+   an unsettled mention is pending rather than wrong, so adding it to a reason
+   total would contradict the sum above.
 6. Queue every error once for private review: wrong items by reason, missed
    mentions, and suppressed expected mentions under that reason rather than
    twice. The queue names notes and offsets, so keep it out of public reports

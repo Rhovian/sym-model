@@ -6,6 +6,7 @@ it fit.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from .records import Claim, Note, RecordError, Span, disjoint
 
@@ -24,6 +25,19 @@ TAGGER_LABELS: tuple[str, ...] = (
 
 
 FAMILIES = ("tagger", "span")
+
+
+@dataclass(frozen=True)
+class SpanFamily:
+    """What the span family learns from one note, beside what it could not carry.
+
+    Reported together, so no caller reads the targets without the loss. Empty
+    targets with nothing lost is a note with nothing to draft, and empty targets
+    with a nonempty `lost` is a note this family cannot represent at all.
+    """
+
+    targets: dict[str, list[tuple[int, int]]]
+    lost: tuple[tuple[int, int], ...]
 
 
 def unexpressible(note: Note, family: str) -> tuple[tuple[int, int], ...]:
@@ -88,18 +102,17 @@ def decode_tagger(labels: Sequence[str]) -> dict[Span, bool]:
     return mentions
 
 
-def span_targets(note: Note) -> dict[str, list[tuple[int, int]]]:
+def span_targets(note: Note) -> SpanFamily:
     """Span models learn drafted mentions, so nothing else survives this family.
 
-    The loss is by design and is reported by `unexpressible(note, "span")`, which
-    a caller preparing training data is expected to record and which refuses the
-    overlapping gold this family would otherwise accept where the tagger adapter
-    does not. Targets are ordered by start so a training run does not inherit
-    gold file order.
+    The loss is by design and travels with the targets rather than waiting for a
+    caller to ask for it separately. Overlapping gold is refused here as the
+    reader and the tagger adapter refuse it. Targets are ordered by start so a
+    training run does not inherit gold file order.
     """
-    unexpressible(note, "span")
+    lost = unexpressible(note, "span")
     targets: dict[str, list[tuple[int, int]]] = {kind: [] for kind in ORDERED_KINDS}
     for span in sorted(note.events, key=lambda span: span.start):
         if note.events[span].drafted:
             targets[span.kind].append(span.range)
-    return targets
+    return SpanFamily(targets, lost)

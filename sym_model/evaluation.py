@@ -3,19 +3,22 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from .records import Note, Prediction, RecordError, Span, disjoint
+from .records import Claim, Note, Prediction, RecordError, Span, disjoint, overlapping
 
 type Metrics = dict[str, float | int | str | None]
 
 # Wrong drafts that exact comparison cannot settle. An overlap is not proof of
-# a false event: these wait for the annotation policy or private adjudication.
-UNRESOLVED = ("unresolved_overlaps", "unresolved_unlabeled", "unresolved_mentions")
-# Every wrong item falls in exactly one reason. `false_events` keeps its original
-# meaning, the writer's own item labeled as not having reached them. A draft on
-# another person's item is counted apart rather than folded into it.
+# a false event. These wait for the annotation policy or private adjudication.
+UNRESOLVED = ("unresolved_overlaps", "unresolved_unlabeled")
+# Every wrong item falls in exactly one reason, so these sum to `wrong_items`.
+# `false_events` keeps its original meaning, the writer's own item labeled as not
+# having reached them. A draft on another person's item is counted apart rather
+# than folded into it.
 REASONS = ("false_events", "wrong_kinds", "wrong_subjects", *UNRESOLVED)
-# Gold the policy has not settled, queued under which question is open. Counted
-# per mention so a run over such a batch can never read as clean.
+# Outside that partition, because neither is a wrong item. An unsettled claim and
+# a draft sitting on one are pending, and block the gate without counting as errors.
+PENDING = ("unresolved_mentions", "unresolved_annotations")
+# Which question an unsettled claim leaves open, for the private review queue.
 OPEN_CLAIMS = {True: "unknown_subject", False: "writer_uncertainty"}
 
 
@@ -44,21 +47,22 @@ def _ratio(found: int, items: int) -> float | None:
     return found / items if items else None
 
 
-def _reason(span: Span, note: Note) -> str:
-    """Classify one wrong draft without deciding a case the labels cannot settle."""
-    # Claims sharing these boundaries under any kind: the range is the mention's
-    # identity, so the order of labels in a note cannot matter.
-    same = [claim for m, claim in note.events.items() if m.range == span.range]
-    if any(claim.drafted for claim in same):
-        return "wrong_kinds"  # the right mention under the wrong kind
-    if any(claim.subject != "writer" for claim in same):
-        return "wrong_subjects"  # someone else's item, which the writer never denied
-    if same:
-        return "false_events"  # the writer's own words, labeled as not having reached them
-    if any(m.start < span.end and span.start < m.end for m in note.events):
+def _reason(span: Span, index: dict[tuple[int, int], tuple[str, Claim]]) -> str:
+    """Classify one wrong draft without deciding a case the labels cannot settle.
+
+    The index is keyed on the mention's identity, so disjoint gold puts at most
+    one claim at a draft's boundaries and the order of labels cannot matter.
+    """
+    labeled = index.get(span.range)
+    if labeled is None:
         # A partial overlap, a containment, or labels that disagree at one boundary pair.
-        return "unresolved_overlaps"
-    return "unresolved_unlabeled"
+        return "unresolved_overlaps" if overlapping(span, index) else "unresolved_unlabeled"
+    claim = labeled[1]
+    if claim.drafted:
+        return "wrong_kinds"  # the right mention under the wrong kind
+    if claim.subject != "writer":
+        return "wrong_subjects"  # someone else's item, which the writer never denied
+    return "false_events"  # the writer's own words, labeled as not having reached them
 
 
 def evaluate(
@@ -76,7 +80,9 @@ def evaluate(
     counts: Counter[str] = Counter()
     queue: list[Finding] = []
     for key, note in notes.items():
-        disjoint(note.events)  # invalid gold stops the run; it is not a prediction's fault
+        # Invalid gold stops the run. It is not a prediction's fault, and the
+        # index it returns is the identity every comparison below is keyed on.
+        index = disjoint(note.events)
         # Draft eligibility rather than occurrence. An unsettled claim is neither a
         # recall target nor a negative, and is reported on its own below.
         expected = {span for span, claim in note.events.items() if claim.drafted}
@@ -114,7 +120,7 @@ def evaluate(
             counts["ramble_items"] += len(expected)
             counts["ramble_found"] += len(expected & drafts)
         # One entry per error. A suppressed mention is queued under that reason, not twice.
-        errs = [(_reason(span, note), span) for span in errors]
+        errs = [(_reason(span, index), span) for span in errors]
         errs += [("suppressed_expected_mentions", span) for span in hidden & expected]
         errs += [("missed_mentions", span) for span in missed - hidden]
         errs += [("unresolved_mentions", span) for span in undecided]
@@ -125,9 +131,7 @@ def evaluate(
             queue.append(Finding(key, reason, span))
 
     # A dropped malformed prediction is an unexplained output, not a clean miss.
-    unresolved = (
-        sum(counts[reason] for reason in UNRESOLVED) + counts["unresolved_annotations"] + dropped
-    )
+    unresolved = sum(counts[reason] for reason in (*UNRESOLVED, *PENDING)) + dropped
     total = len(notes)
     metrics: Metrics = {
         "notes": total,
@@ -144,7 +148,7 @@ def evaluate(
         "missed_items": counts["missed_items"],
         "wrong_items": counts["wrong_items"],
         **{reason: counts[reason] for reason in REASONS},
-        "unresolved_annotations": counts["unresolved_annotations"],
+        **{reason: counts[reason] for reason in PENDING},
         "drafts_on_empty_notes": counts["drafts_on_empty_notes"],
         "suppressed_by_occurrence": counts["suppressed_by_occurrence"],
         "suppressed_expected_mentions": counts["suppressed_expected_mentions"],

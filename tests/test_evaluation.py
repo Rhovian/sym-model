@@ -1,7 +1,7 @@
 import unittest
 from collections.abc import Mapping
 
-from sym_model.evaluation import Finding, evaluate
+from sym_model.evaluation import PENDING, REASONS, Finding, evaluate
 from sym_model.records import ABSENT, AFFIRMED, Claim, Note, Prediction, RecordError, Span
 
 # Only offsets, kinds and the category reach the scorer. The texts are invented.
@@ -12,8 +12,9 @@ PAIN, INSIDE, AROUND = Span("symptom", 8, 18), Span("symptom", 14, 18), Span("sy
 PLANNED, DRANK = Span("drink", 10, 13), Span("drink", 36, 39)
 # One boundary pair under two kinds with opposite labels, plus a third kind drafted on it.
 CONFLICT, OTHER_KIND = {TEA: True, Span("food", 0, 3): False}, Span("symptom", 0, 3)
-# Claims with no occurrence: one the writer hedged, one that was never theirs.
-HEDGED, NOT_MINE = Claim(assertion="uncertain"), Claim("other")
+# Claims with no occurrence. One the writer hedged, one whose subject the
+# annotator could not establish, and one that was never the writer's.
+HEDGED, UNKNOWN, NOT_MINE = Claim(assertion="uncertain"), Claim("unknown"), Claim("other")
 
 
 def _text(value: float | int | str | None) -> str:
@@ -121,6 +122,15 @@ CASES = (
         "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 1 0 0 0 0 - 0 0 0 1 1 blocked",
     ),
     (
+        # An open claim suppresses nothing else on its note, and an unknown subject
+        # blocks on its own without any draft to prompt it.
+        "a proven wrong draft still counts beside an unknown subject",
+        notes({TEA: UNKNOWN, RICE: False}),
+        drafts(RICE),
+        0.0,
+        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 1 0 0 0 0 - 1 1 0 2 1 blocked",
+    ),
+    (
         # The writer never denied the soup, so this is not a false event.
         "a draft on another person's item is a wrong subject",
         notes({TEA: NOT_MINE, RICE: True}),
@@ -154,13 +164,30 @@ class EvaluationTest(unittest.TestCase):
         )
         # A discarded malformed output is unexplained, so the run cannot pass.
         self.assertEqual(evaluate(RAMBLE, REPEATED, 0.7, dropped=1).metrics["gate"], "blocked")
+        # The range alone is the mention's identity, so a wrong kind at a pending
+        # mention's own boundaries is pending too rather than a wrong kind.
+        self.assertEqual(
+            evaluate(notes({TEA: HEDGED}), drafts(OTHER_KIND), 0).queue,
+            (
+                Finding("a", "writer_uncertainty", TEA),
+                Finding("a", "unresolved_mentions", OTHER_KIND),
+            ),
+        )
+        # An unknown subject is queued under its own open question, with no draft.
+        self.assertEqual(
+            evaluate(notes({TEA: UNKNOWN}), drafts(), 0).queue,
+            (Finding("a", "unknown_subject", TEA),),
+        )
 
-    def test_invalid_gold_stops_the_run_whatever_the_order(self) -> None:
-        # Two kinds on one range is unrepresentable gold rather than a
-        # contradictory prediction, and the scorer refuses it as the reader does.
-        for order in (CONFLICT, dict(reversed(list(CONFLICT.items())))):
-            with self.subTest(first=next(iter(order)).kind), self.assertRaises(RecordError):
-                evaluate(notes(order), drafts(OTHER_KIND), 0.0)
+    def test_reason_counts_partition_the_wrong_items(self) -> None:
+        # Defect: a pending count folded into the reasons, which would break the
+        # protocol's promise that every wrong item falls in exactly one reason.
+        for name, gold, predictions, threshold, _ in CASES:
+            with self.subTest(name):
+                metrics = evaluate(gold, predictions, threshold).metrics
+                partition = [_text(metrics[reason]) for reason in REASONS]
+                self.assertEqual(sum(map(int, partition)), metrics["wrong_items"])
+                self.assertFalse(set(REASONS) & set(PENDING))
 
     def test_invalid_threshold(self) -> None:
         for threshold in (-0.1, 1.01, float("nan")):

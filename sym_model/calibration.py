@@ -26,15 +26,6 @@ FIELDS = (
 )
 
 
-def _claims(note: Note) -> dict[tuple[int, int], tuple[str, Claim]]:
-    """Keyed on the range, which is the mention's identity in every stage.
-
-    Two kinds on one range would collapse into a single entry, so this refuses
-    the same invalid gold the reader does rather than counting one of them.
-    """
-    return disjoint(note.events)
-
-
 def _touching(start: int, end: int, other: dict[tuple[int, int], tuple[str, Claim]]) -> bool:
     """Both passes report their own disputed edges, so the counts do not depend on order."""
     return any(start < right and left < end for left, right in other)
@@ -49,7 +40,9 @@ def agreement(first: dict[str, Note], second: dict[str, Note]) -> Counts:
     for key, note in first.items():
         if note.text != second[key].text:
             raise RecordError("calibration passes must share the original note text")
-        mine, theirs = _claims(note), _claims(second[key])
+        # Keyed on the range, the mention's identity. Two kinds on one range would
+        # collapse into a single entry, so this refuses that gold as the reader does.
+        mine, theirs = disjoint(note.events), disjoint(second[key].events)
         for (start, end), (kind, claim) in mine.items():
             other = theirs.get((start, end))
             if other is None:

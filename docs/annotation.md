@@ -47,8 +47,10 @@ a draft on that text may need private adjudication.
 A pending claim blocks the scoring gate even when there is no draft. Each
 such claim increments `unresolved_annotations` and enters private review
 as `writer_uncertainty` or `unknown_subject`. A draft on the same range adds
-a separate unresolved prediction. The [scoring protocol](protocol.md#metrics)
-explains which totals exclude these cases.
+a separate unresolved prediction under `unresolved_mentions`. Neither count is
+a wrong item, so both sit outside the reasons that partition `wrong_items`. The
+[scoring protocol](protocol.md#metrics) explains which totals exclude these
+cases.
 
 ### Review status
 
@@ -280,9 +282,27 @@ substring, and tagger labels must decode back to the identical mention set.
 
 ## Conflicts
 
-The current training format requires disjoint ranges so the tagger can assign
-one label per position. This constraint comes from the adapter. Language can
-express overlapping concepts. Adjudicate such cases before submitting gold.
+Two different constraints meet here, and only one of them comes from a model.
+
+**From the event definition.** The range is the mention's identity, so one
+completed pass may hold only one claim per range. Two claims at identical
+offsets are not a hard case to adjudicate, they are the same mention asserted
+twice, and that is invalid whatever any adapter could learn. The rows for
+*same offsets* below are of this kind.
+
+**From the current adapter and format.** Ranges that merely partially overlap,
+nest or cross name different mentions, and language can express them. They are
+refused because the tagger assigns one label per position and the interchange
+format carries no nesting. Those rows are a limit of today's format rather than
+of the event definition, and could be lifted by a format and adapter that
+carried them.
+
+Both are properties of a **single completed pass**. Competing proposals *across*
+independent passes are valid and expected. Two reviewers may put forward
+different kinds, different reasons or differently cut edges for the same
+passage, and
+[reconciliation](#calibration-and-agreement) counts those as disagreements for
+adjudication rather than refusing them.
 
 | Case | Example | Resolution |
 | --- | --- | --- |
@@ -436,6 +456,8 @@ These are proposals, not decisions. None is settled by this guide.
 - **Python callers.** Construct a `Note` with `events` mapping spans to
   `Claim` objects. The `mentions` property returns a derived Boolean view
   that omits unavailable occurrences. Use `events` for review and scoring.
+  `span_targets` returns a `SpanFamily` holding both the targets and the ranges
+  this family could not carry, so a caller reads the loss with the targets.
 - **Gold files.** Every 1.0.0 file is a valid 1.1.0 file and reads back with
   `subject: "writer"` and `assertion: "affirmed"` or `"absent"`. Nothing needs
   rewriting, and nothing infers a finer reason for an old negative. A file
@@ -448,6 +470,14 @@ These are proposals, not decisions. None is settled by this guide.
   three are zero for such a run, so an earlier result is still comparable field
   by field, and the run record moves to `schema_version` 4 to say so. A run
   holding an unsettled claim is not comparable with an earlier one and blocks.
+- **Earlier run records.** The comparison command reads `schema_version` 4
+  only, so `python -m sym_model lineage` refuses a pair of saved schema 3
+  records with `expected two aggregate run records`, even two identical clean
+  ones. This is a version boundary rather than a judgment about those numbers.
+  Read an archived record with its own revision's checkout, or re-score its
+  inputs at this revision to obtain schema 4 records and compare those. The
+  rule digests moved in any case, so a cross-version comparison could not have
+  reported `reproduced` here.
 - **Label versions.** `POLICY_VERSION` moves to `1.1.0`, so a review report or
   resolution recorded under `1.0.0` is refused by `read_review` and
   `read_resolution` and has to be recomputed from its passes.

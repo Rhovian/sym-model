@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from . import SEED
-from .evaluation import REASONS
+from .evaluation import PENDING, REASONS
 from .projections import ORDERED_KINDS, POLICY_VERSION, TAGGER_LABELS
 from .records import KINDS, MAX_CHARS
 
@@ -142,11 +142,12 @@ def label_schema() -> str:
 
 
 def rule_set() -> str:
-    """Moves with the reader contract, the error reasons or either predicate."""
+    """Moves with the reader contract, the error or pending counts, or a predicate."""
     return _digest(
         MAX_CHARS,
         sorted(KINDS),
         REASONS,
+        PENDING,
         _source("sym_model/records.py", "sym_model/evaluation.py"),
     )
 

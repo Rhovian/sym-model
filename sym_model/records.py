@@ -8,7 +8,7 @@ may be drafted, are derived here and never stored twice. See
 
 import json
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 KINDS = frozenset({"symptom", "food", "drink", "medication"})
@@ -107,6 +107,13 @@ class Note:
         }
 
 
+def overlapping(span: Span, ranges: Iterable[tuple[int, int]]) -> bool:
+    """The one definition of two mentions sharing a code point, shared by the
+    reader, the identity index and the scorer's overlap reason, so it cannot
+    drift between them."""
+    return any(span.start < end and start < span.end for start, end in ranges)
+
+
 def disjoint(events: dict[Span, Claim]) -> dict[tuple[int, int], tuple[str, Claim]]:
     """Index mentions by identity, refusing gold `read_notes` would have rejected.
 
@@ -117,7 +124,7 @@ def disjoint(events: dict[Span, Claim]) -> dict[tuple[int, int], tuple[str, Clai
     """
     indexed: dict[tuple[int, int], tuple[str, Claim]] = {}
     for span, claim in events.items():
-        if any(span.start < end and start < span.end for start, end in indexed):
+        if overlapping(span, indexed):
             raise RecordError("overlapping mention")
         indexed[span.range] = (span.kind, claim)
     return indexed
@@ -222,8 +229,9 @@ def read_notes(data: bytes) -> dict[str, Note]:
                 span, claim = _span(raw, text, scored=False)
             except RecordError as exc:
                 raise RecordError(f"line {line}, spans[{index}]: {exc}") from None
-            # Repeated, nested, crossing and same-offset mentions are unrepresentable gold.
-            if any(span.start < other.end and other.start < span.end for other in events):
+            # Repeated, nested, crossing and same-offset mentions are unrepresentable
+            # gold. Checked per row so the diagnostic can name the offending index.
+            if overlapping(span, (other.range for other in events)):
                 raise RecordError(f"line {line}, spans[{index}]: overlapping mention")
             events[span] = claim
         notes[key] = Note(category, text, events)

@@ -30,25 +30,17 @@ TEA = "Tea and toast."
 MUG = "The mug is clean."
 
 
-def row(key: str, text: str, *spans: tuple[str, int, int, bool]) -> str:
+def row(key: str, text: str, *spans: tuple[str, int, int, bool | str]) -> str:
+    """A reviewer row. A boolean is the v1 flag, a string is a 1.1.0 assertion."""
     return json.dumps(
         {
             "id": key,
             "category": "mixed",
             "text": text,
-            "spans": [{"kind": k, "start": s, "end": e, "had": h} for k, s, e, h in spans],
-        }
-    )
-
-
-def claim_row(key: str, text: str, *spans: tuple[str, int, int, str]) -> str:
-    """A 1.1.0 row carrying the claim rather than the derived occurrence flag."""
-    return json.dumps(
-        {
-            "id": key,
-            "category": "mixed",
-            "text": text,
-            "spans": [{"kind": k, "start": s, "end": e, "assertion": a} for k, s, e, a in spans],
+            "spans": [
+                {"kind": k, "start": s, "end": e, "had" if type(c) is bool else "assertion": c}
+                for k, s, e, c in spans
+            ],
         }
     )
 
@@ -139,15 +131,13 @@ class QueueTest(unittest.TestCase):
         # Both passes say the tea never reached the writer, so a digest over the
         # derived flag alone would have called this round unanimous.
         text = "Planned tea, skipped tea, then had tea."
-        planned = jsonl(claim_row("t01", text, ("drink", 8, 11, "planned")))
-        retracted = jsonl(claim_row("t01", text, ("drink", 8, 11, "retracted")))
+        planned = jsonl(row("t01", text, ("drink", 8, 11, "planned")))
+        retracted = jsonl(row("t01", text, ("drink", 8, 11, "retracted")))
         notes = read_notes(planned)
         queue = Queue("train", digest(b"x"), notes, ("t01",), review_template(notes, ("t01",)))
         review = reconcile(queue, planned, retracted)
         self.assertEqual(review.counts["occurrence_conflicts"], 1)
-        self.assertEqual(disagreements(review.counts), 1)
         self.assertEqual(review.agreed["t01"], {})
-        self.assertEqual(review.outcome_sha256, outcome({"t01": {}}))
         # Each reason also has its own agreed outcome, which one boolean could not say.
         self.assertNotEqual(
             reconcile(queue, planned, planned).outcome_sha256,

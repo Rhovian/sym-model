@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from sym_model import SEED
-from sym_model.evaluation import REASONS
+from sym_model.evaluation import PENDING, REASONS
 from sym_model.lineage import (
     POST_PROCESSING,
     RECORD_FIELDS,
@@ -237,7 +237,7 @@ class ProvenanceTest(unittest.TestCase):
             ),
             (
                 rule_set(),
-                (MAX_CHARS, sorted(KINDS), REASONS)
+                (MAX_CHARS, sorted(KINDS), REASONS, PENDING)
                 + (files("sym_model/records.py", "sym_model/evaluation.py"),),
             ),
         ):
