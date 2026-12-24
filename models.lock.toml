@@ -1,5 +1,10 @@
 # Hugging Face revisions are part of the experiment. Pass revision to both
 # model and tokenizer loaders, including the untuned reference.
+#
+# tokenizer_assets declares which of tokenizer.json and spm.model a revision
+# ships. Offline an absent file cannot be told from a partial cache, so the
+# packaging fact is declared here and `python -m sym_model tokenizers` checks
+# the cache against it in both directions.
 seed = 1729
 reference = "fastino/gliner2-multi-v1"
 
@@ -7,23 +12,34 @@ reference = "fastino/gliner2-multi-v1"
 revision = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
 family = "gliner2"
 window = 512
+tokenizer_assets = ["tokenizer.json", "spm.model"]
 
 [candidates."fastino/gliner2-base-v1"]
 revision = "f9634218e53580c56edf0de97ca1a7d3f1c2354e"
 family = "gliner2"
 window = 512
+tokenizer_assets = ["tokenizer.json", "spm.model"]
 
 [candidates."answerdotai/ModernBERT-base"]
 revision = "8949b909ec900327062f0ebf497f51aef5e6f0c8"
 family = "tagger"
 window = 8192
+tokenizer_assets = ["tokenizer.json"]
 
 [candidates."jhu-clsp/ettin-encoder-150m"]
 revision = "45d08642849e5c5701b162671ac811b7654bfd9f"
 family = "tagger"
 window = 8192
+tokenizer_assets = ["tokenizer.json"]
 
 [candidates."microsoft/deberta-v3-base"]
 revision = "8ccc9b6f36199bec6961081d44eb72fb3f7353f3"
 family = "tagger"
 window = 512
+tokenizer_assets = ["spm.model"]
+# This revision ships spm.model and no tokenizer.json, so transformers converts
+# the SentencePiece model on every load. The digest below is the converted file
+# `python -m sym_model tokenizers` derives from the pinned spm.model; it records
+# which conversion was verified and is not approval to ship it. See
+# docs/tokenization.md#release-gate.
+tokenizer_json_sha256 = "d3695f9463e53c746f18ac0595aa67a74db7b6468f717744fb6e4bedd4dca580"

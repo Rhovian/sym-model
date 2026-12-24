@@ -129,7 +129,11 @@ uv run --locked --extra ml python -m sym_model tokenizers
 ```
 
 The offline check reports how much text fits, counts windows over budget,
-and verifies that each example maps back to the original words.
+and verifies that each example maps back to the original words. It also
+lists why a revision is not releasable: three of the five are blocked today,
+in [the release gate](docs/tokenization.md#release-gate). The three revisions
+that bundle a SentencePiece model are also compared against it, on token ids
+and on code point offsets. A clean list is not release readiness.
 Set `SYM_TOKENIZER_CHECK=1` to include it in the test suite.
 
 ## Exercise the ML stack

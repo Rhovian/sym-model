@@ -3,6 +3,7 @@
   "coordinates": "Zero-based Python code point indices with an exclusive end, as in docs/protocol.md.",
   "token_rule": "A token is a run of non-space characters with its leading space, mimicking SentencePiece.",
   "cut_overlap": 4,
+  "unreachable_rule": "Optional half-open span of code points no token reaches once both decoded edges are tightened onto word characters. Token offsets never prove coverage of the whole note.",
   "budget_example": {
     "candidate": "fastino/gliner2-multi-v1",
     "window": 512,
@@ -55,6 +56,25 @@
         {"kind": "drink", "start": 10, "end": 13, "had": false, "score": 0.66},
         {"kind": "drink", "start": 36, "end": 39, "had": true, "score": 0.88}
       ]
+    },
+    {
+      "id": "leading",
+      "category": "mixed",
+      "text": "  I skipped green tea, then had green tea.",
+      "code_points": 42,
+      "utf16": 42,
+      "sentences": [
+        [0, 42]
+      ],
+      "mentions": [
+        {"kind": "drink", "start": 12, "end": 21, "had": false, "utf16": [12, 21]},
+        {"kind": "drink", "start": 32, "end": 41, "had": true, "utf16": [32, 41]}
+      ],
+      "budget": 8,
+      "windows": [
+        {"start": 0, "end": 42, "tokens": 8, "cut": false}
+      ],
+      "unreachable": [0, 2]
     },
     {
       "id": "overlap",
