@@ -23,7 +23,7 @@
     ]
   },
   "rules": {
-    "label_schema": "60ae2a2d41744d3846d4392f65671db9851e3d9fd315b1029f328964fd91fd40",
+    "label_schema": "d3d03e0aa92dc82d11b7f666872c29a17f216a3e759109162be8bfdce4198234",
     "rule_set": "d0952f31229abb2bdc0a5478a07aaef3da41fb7a422fb0b175c9aab90502c384",
     "matcher": "8cfa5c58234b9bcf6ced6c41fb706d54f71713b4daea2f845d21a5f7798ea164",
     "lexicon": "0b1eb602ae3ed38ba090a1a9edecd29b304bf612ad325d3b2ef7e36e350a2995",

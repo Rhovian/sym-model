@@ -39,6 +39,66 @@ one with nothing to review. The bar itself is open: the owner decides whether a
 proven false event blocks selection. Accuracy targets still need owner
 approval, so the scorer has no pass value at all.
 
+### 2026-12-24 · Two independent passes over the calibration batch
+
+**Status and scope** · Fixture-scale calibration for
+[issue 15](https://github.com/Rhovian/sym-model/issues/15) on the 13 invented
+notes of [`examples/calibration/batch.jsonl`](../examples/calibration/batch.jsonl).
+Not a dev measurement, no training, no held-out or real material. This closes
+the independent-calibration gap named in the 2026-12-21 entry above.
+
+**Provenance** · Source revision `1056d79`, policy version 1.1.0, macOS
+Darwin 25.6.0, Python 3.14.11. Both passes were annotated from
+[the guide](annotation.md) and the blank batch alone, in separate fresh
+sessions, neither reading the other's output. The guide as read digested to
+`eb4e4ad341030c2b2f6cad0a897aff558b597358071b35a7abc206dd42b37915`; review then
+corrected its calibration instruction, offset example and open questions, so the
+current file digests differently and these counts belong to the earlier text.
+Batch `f2fda72244c3abb760fd01d9f983e39e37439ce7f58768714164055a6e6617d8`, first
+pass `131d535361bf253462394965a49ac00aa5c63fe0586be92400097488f5e38c2a`, second
+pass `a5b8b40c73fdf892cf8ca5a5b825bf9870fb6ac1bf184681550f997bf2154a5d`. Both
+live outside the checkout. Commands, with private paths as placeholders:
+
+```sh
+uv run --locked python -m sym_model validate PASS_A
+uv run --locked python -m sym_model.calibration PASS_A PASS_B
+```
+
+**Agreement, counted before any adjudication** · `notes: 13`, `agreed: 23`,
+`kind_conflicts: 0`, `occurrence_conflicts: 0`, `boundary_conflicts: 2`,
+`only_first: 0`, `only_second: 0`. The command compares its two inputs and never
+reads the public template, and the three digests above identify separate files
+without relating the labeled text to it, so that the batch is the one labeled
+rests on the session provenance above and on the template check made against the
+controlled passes before counting. Claims are compared on *identical* ranges
+only, so `kind_conflicts: 0` and `occurrence_conflicts: 0` say that no pair of
+exactly matching ranges carried a different kind, subject or assertion, while
+unequal overlapping ranges count as boundary conflicts whatever they claim.
+`boundary_conflicts: 2` is therefore one overlapping pair, not a count of
+differing endpoints: which edge differs, and what each claimed, comes from
+inspection kept in controlled storage, and the six fields are not one
+denominator, as
+[the guide explains](annotation.md#calibration-and-agreement).
+
+**Decision** · The one disputed edge was resolved under the rules already in the
+guide, keeping the wider of the two proposed spans. No answer in either pass was
+edited, and resolving it added and changed no rule. Which note, which spans,
+which pass proposed which edge, and the reasoning, stay in controlled storage
+outside this repository with the resolution.
+
+**Open question for the owner** · The dispute exposed a gap in the guide rather
+than an annotator slip, now carried as
+[an open question](annotation.md#open-questions-for-the-owner) about which class
+of modifier a span keeps.
+
+**Gaps** · Both passes came from the same model family, not human reviewers, so
+nothing here bounds human agreement. Neither do they bound how the policy
+generalizes: every note in this batch is close to an example the guide works
+through, so these counts are reachable by following those examples. The
+independence claim rests on the session setup recorded here, not on a custodian
+attestation of the kind [a freeze](snapshots.md) consumes. A comparison against
+the 1.0.0 fixture was also run and kept outside this repository.
+
 ### 2026-12-24 · Note identity, kinded relations and attested independence
 
 **Status and scope** · Invented fixtures for

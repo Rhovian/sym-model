@@ -79,13 +79,12 @@ class NotesTest(unittest.TestCase):
 
     def test_unrepresentable_gold_is_rejected(self) -> None:
         # Crossing spans are neither equal nor contained, so containment alone is not enough.
-        crossing = "chest pain medication"
+        crossing, green = "chest pain medication", "Green tea, no toast."
         conflicts = {
             "same offsets, kind": ("Tea", [TEA, TEA | {"kind": "food"}]),
-            "nested compound": (
-                "Green tea, no toast.",
-                [dict(TEA, end=9), dict(TEA, start=6, end=9)],
-            ),
+            "same offsets, flag": ("Tea", [TEA, TEA | {"had": False}]),
+            "nested compound": (green, [dict(TEA, end=9), dict(TEA, start=6, end=9)]),
+            "nested compound, inner first": (green, [dict(TEA, start=6, end=9), dict(TEA, end=9)]),
             "crossing": (
                 crossing,
                 [dict(TEA, kind="symptom", end=10), dict(TEA, kind="medication", start=6, end=21)],
