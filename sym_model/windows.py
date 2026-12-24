@@ -177,20 +177,27 @@ def recovers(window: Window, text: str, offsets: Offsets, span: tuple[int, int])
 
 
 def merge(hits: Iterable[Prediction]) -> list[Prediction]:
-    """Drop duplicates from overlapping windows, keeping one hit per span.
+    """Drop duplicates from overlapping windows, keeping one hit per claim.
 
-    Only identical offsets collapse. A phrase that repeats keeps one hit per
-    occurrence, so overlapping a labeled absence is never treated as the same
-    event as a later present mention.
+    Only an identical `(kind, start, end, had)` claim collapses, to its best
+    score. A phrase that repeats keeps one hit per occurrence, so overlapping a
+    labeled absence is never treated as the same event as a later present
+    mention.
 
-    A window that missed the negation context can be the confident one, so an
-    occurrence claim outranks confidence: a `had=true` hit is never discarded
-    for a `had=false` hit on the same span. The protocol's occurrence filter
-    then decides, instead of this function deciding for it.
+    Two windows can disagree about one mention, and merging is not where that is
+    settled. A window that missed the negation context can be the confident one,
+    but dropping either hit here would hand a consumer a different answer from
+    the one the same hits give when supplied directly to the scorer. Both claims
+    therefore survive, and `records.contradictions` resolves the conflict once
+    for both paths. See
+    [the window contract](../docs/tokenization.md#mapping-back-and-removing-duplicates).
     """
-    best: dict[Span, Prediction] = {}
+    best: dict[tuple[Span, bool], Prediction] = {}
     for hit in hits:
-        current = best.get(hit.span)
-        if current is None or (hit.had, hit.score) > (current.had, current.score):
-            best[hit.span] = hit
-    return sorted(best.values(), key=lambda hit: (hit.span.start, hit.span.end, hit.span.kind))
+        current = best.get((hit.span, hit.had))
+        if current is None or hit.score > current.score:
+            best[hit.span, hit.had] = hit
+    return sorted(
+        best.values(),
+        key=lambda hit: (hit.span.start, hit.span.end, hit.span.kind, not hit.had),
+    )

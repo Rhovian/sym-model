@@ -485,6 +485,103 @@ training notes are frozen without independent review by construction. Counts
 are from fixture-scale invented notes and say nothing about annotator agreement
 on a real corpus.
 
+### 2026-12-23 · One place settles a contradicted mention, by owner ruling
+
+**Status and scope** · Fixture-scale scorer and window behavior for
+[issue 31](https://github.com/Rhovian/sym-model/issues/31). Invented notes and
+handwritten predictions only. No dataset production, no training, no
+held-out access, and no model quality evidence.
+
+**The question** · Two windows can disagree about one mention, and the two
+paths into the scorer disagreed about what that means. `merge()` always
+favored the positive claim, so a merged pass handed the scorer one claim.
+Supplied predictions reached it unmerged, so the same mention landed in both
+the drafted and the suppressed set. The same evidence therefore produced two
+different reports.
+
+**Reproduced** · One invented present drink scored 0.75 present and 0.99
+absent, at threshold 0.70. Both paths counted the item found, and:
+
+| Path | `suppressed_by_occurrence` | `suppressed_expected_mentions` | `review_queue` | `gate` |
+| --- | ---: | ---: | ---: | --- |
+| Supplied directly | 1 | 1 | 1 | `undecided` |
+| Merged first | 0 | 0 | 0 | `undecided` |
+
+On an explicitly absent drink with the same two scores, both paths counted one
+`false_events`, and `suppressed_by_occurrence` was 1 directly against 0 merged.
+Merging first could therefore hide a mention the writer would have had to
+check, and neither report named the disagreement.
+
+**Decision** · The conflict is resolved in the scorer, once, for both paths.
+Two confident predictions at **identical offsets** that differ in `kind` or in
+`had` are the same mention asserted twice, which is what the range-as-identity
+rule already means everywhere else. The scorer **abstains** on such a mention:
+nothing is drafted for it, nothing is suppressed for it, it is counted under
+`contradicted_mentions` and queued under that reason for private review, and it
+blocks selection. Scores never rank the claims, because the window that missed
+the negation context can be the confident one. `merge()` now collapses only an
+identical `(kind, start, end, had)` claim to its best score, so the
+disagreement survives to the one place that settles it instead of being decided
+a second way.
+
+Three outcomes stay distinct in the report: a **discarded** prediction
+(`dropped_predictions`, malformed and never admitted), a **suppressed** final
+mention (`suppressed_by_occurrence`, a well-formed `had=false` removing a
+draft) and a **withheld** mention (`contradicted_mentions`, neither drafted nor
+suppressed). A withheld mention on an expected item still reduces recall and
+`missed_items` counts it, but the queue names it once, under the conflict.
+
+**Approval and its scope** · The owner approved this behavior on 2026-12-23:
+where two predictions at identical offsets both meet the threshold but differ
+in occurrence or in kind, withhold the draft, flag the conflict for private
+review and block selection. The three alternatives — preferring recall,
+preferring the negative claim, or ranking by score — would each change the
+drafts a writer sees and are rejected for this case.
+
+The ruling covers a contradicted mention and nothing else. It is not an
+accuracy target, it does not settle whether a proven false event blocks
+selection, and it does not settle how a pending annotation claim should affect
+eligibility or recall; those remain
+[open](annotation.md#open-questions-for-the-owner). A later ruling for recall
+would have to restore a preference in `merge()` **and** apply the same
+resolution to supplied predictions, or the two paths would diverge again, which
+is the defect this entry records.
+
+**Fixture evidence** · Source revision `f30ffa6`, worktree dirty so a decision
+run records a null revision and refuses. Python 3.14.11, macOS Darwin 25.6.0,
+`uv run --locked` throughout. At that revision the whole suite ran 64 tests, 61
+passing and 3 skipped (the ML word splitter, the opt-in tokenizer check and the
+clean-checkout decision run), with `ruff format --check`, `ruff check` and
+`mypy` clean. Later rounds changed the scorer, the tests and the annotation
+guide, and ran the focused modules instead — scorer, window, policy, reader,
+lineage and CLI — 41 tests, 39 passing and 2 skipped. Each of the scorer's 20
+fixture cases is asserted across four variants, supplied directly and merged
+first in both input orders, against one metric vector and one review queue.
+
+`rules.rule_set` digests the **bytes** of `records.py` and `evaluation.py`, and
+`rules.label_schema` those of `projections.py` and
+[the annotation policy](annotation.md); this decision log is an input to
+neither, and a comment-only edit to any of the four still moves a digest. The
+values in [`examples/lineage.json`](../examples/lineage.json) were recomputed on
+the final tree and compared field by field: `rule_set` was found stale twice and
+rebound to `3d843a88…`, `label_schema` held at `b5fdd367…` because its two
+inputs went untouched, and both match on the final bytes.
+
+The conflict cases cover a present item, an explicitly absent item, a tie at
+equal scores, equality at the threshold, the step above it where only one claim
+is confident, exact duplicates, a kind disagreement at one range, and a
+repeated word whose two offsets are not one mention. The three
+[README thresholds](../README.md#try-the-scorer) kept their earlier results, and
+the example sidecar rebinds with an empty `conflicts` list and
+`source_revision` as its only gap.
+
+**Gaps** · The rule is approved but the measurements behind it are
+fixture-scale. Nothing here measures how often real windows disagree, which is a
+property of a trained candidate; issues 4 and 5 would report
+`contradicted_mentions` for the first time on a real pass. A three-way
+disagreement is withheld by the same rule but has no fixture. The rule digests
+moved, so sidecars recorded before this revision are invalid by design.
+
 ## What to record for the next decision
 
 Add a dated entry here or link a reviewed research note. Include the question,

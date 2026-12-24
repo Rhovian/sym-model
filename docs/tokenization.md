@@ -108,14 +108,22 @@ spaces can leave the first character unreachable from any token, so never
 assume token offsets cover the whole note.
 
 Overlapping windows report the same mention twice. `merge()` collapses only
-identical `(kind, start, end)` triples. Between two hits on the same span an
-occurrence claim outranks confidence: a `had=true` hit is never discarded for a
-`had=false` one, because the window that missed the negation context can be the
-confident one and the protocol's `had=true` filter would then never see the
-real item. Confidence breaks the tie only among hits that agree on `had`.
+identical `(kind, start, end, had)` claims, keeping the best score among them.
+Two windows can also *disagree* about one mention, and merging is not where that
+is settled: a window that missed the negation context can be the confident one,
+so neither confidence nor a preference for the positive claim is evidence.
+Discarding either hit here would also make a note score differently from the way
+the same hits score when they are supplied straight to the scorer. Both claims
+therefore survive merging, and
+[the scorer](protocol.md#metrics) resolves the conflict once, for both paths,
+by withholding the mention and queueing it.
+
 Occurrences stay separate: in `I planned tea, skipped it, then had tea` the
 drink at `[10, 13)` is absent and the one at `[36, 39)` is present, and they
-must survive as two items. Overlap alone does not prove a false event — in
+must survive as two items. A conflict is about identical offsets only, so a
+repeated word at two offsets is never one.
+
+Overlap alone does not prove a false event — in
 `Tea, no chest pain.` a draft at `[14, 18)` overlaps the absent symptom at
 `[8, 18)` without being the same mention, so it needs safety classification
 rather than silent removal.

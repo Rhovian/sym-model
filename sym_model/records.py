@@ -138,6 +138,26 @@ class Prediction:
     score: float
 
 
+def contradictions(predictions: Iterable[Prediction]) -> dict[tuple[int, int], Span]:
+    """Mentions one pass asserted twice, each under the claim that names it.
+
+    The range alone is the mention, so two claims differing in kind or in
+    occurrence at identical offsets are the same mention asserted twice — in
+    [gold](../docs/annotation.md#conflicts) invalid, from two windows merely
+    reported, so a caller abstains rather than ranking one claim over the other.
+    Each value is the lowest kind at that range, so the claim a review queue
+    names cannot depend on the order the predictions arrived in.
+    """
+    claims: dict[tuple[int, int], set[tuple[str, bool]]] = {}
+    for prediction in predictions:
+        claims.setdefault(prediction.span.range, set()).add((prediction.span.kind, prediction.had))
+    return {
+        mention: Span(min(kind for kind, _ in asserted), *mention)
+        for mention, asserted in claims.items()
+        if len(asserted) > 1
+    }
+
+
 def word(char: str) -> bool:
     """A character a mention may begin or end on. Shared with the window code."""
     return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")

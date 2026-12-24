@@ -54,8 +54,8 @@
     "kinds": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
   "rules": {
-    "label_schema": "357958fc1a789d3076420b4fbd64aef1adeab20416207936c22dc228a060b6d9",
-    "rule_set": "a2d486dea205be63a8d66341bb380cb6de57d5eb1d94a57b082de08e78bcb254"
+    "label_schema": "b5fdd367ed9c182befd0e72cd6df41d48d20f22c0e9a90bfd2da0f628f01c9ec",
+    "rule_set": "3d843a88afda986ef0d2b09b76fc9536d8852cbc2caeb05c487057122a8924f3"
   },
   "hardware": {
     "device": "cpu",
