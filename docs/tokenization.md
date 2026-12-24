@@ -15,9 +15,10 @@ case-folded before offsets are computed: a window is a verbatim slice, and
 `text[start:end]` is the quoted mention.
 
 A consumer counting UTF-16 units must translate explicitly. The fixture carries
-`lengths` per note and a `utf16` pair per mention so the app can check its own
-conversion. In `🌱 Tea, no Tea.` the first drink is `[2, 5)` in code points and
-`[3, 6)` in UTF-16, because the seedling is one code point and two UTF-16 units.
+`code_points` and `utf16` lengths per note and a `utf16` pair per mention so the
+app can check its own conversion. In `🌱 Tea, no Tea.` the first drink is
+`[2, 5)` in code points and `[3, 6)` in UTF-16, because the seedling is one code
+point and two UTF-16 units.
 
 ## Token budget
 
@@ -77,7 +78,9 @@ standing alone than it did inside the sentence. Slicing one tokenization of the
 whole sentence therefore understates the pieces after the first: at a 6-token
 budget that handed back a 7-token window on `gliner2-base-v1` and
 `deberta-v3-base`. Boundaries now come from the remaining text's own encoding,
-and `windows_over_budget` in the check pins this at zero for every revision.
+and `windows_over_budget` in the check pins this at zero for every revision. The
+packing does not rely on a unit costing no more in company than alone: it
+measures the assembled slice and shortens the pack until that measurement fits.
 
 Consecutive pieces repeat up to `CUT_OVERLAP` tokens, capped at a quarter of
 the window. A mention crossing a cut keeps at most that many tokens on the near
@@ -139,17 +142,184 @@ uv run --locked --extra ml python -m sym_model tokenizers
 ```
 
 `prepare` is the only networked step and caches tokenizer and configuration
-assets at the pinned revisions. It fetches no weights. Every other call passes
+assets at the pinned revisions. It fetches no weights. Every load resolves the
+cache directory for the pinned revision and loads from that path: a repository
+id is ambiguous, because `transformers` resolves a matching local directory
+before the cache, so a checkout holding `answerdotai/ModernBERT-base/` could be
+loaded while the report still named the lock's revision. The hub stores a
+snapshot under the commit it came from, so the directory name is checked
+against the lock. Every other call passes
 `local_files_only=True`, which binds per call rather than at import, so the
 offline path holds whatever imported `huggingface_hub` first — an
 `HF_HUB_OFFLINE` environment variable would not, because the library reads it
 into a module constant on import. Running `tokenizers` before `prepare` says
 so instead of reporting a read error.
 
+Pointing the library at an unreachable host is evidence for the cached path
+rather than an assertion about it: `HF_ENDPOINT=http://127.0.0.1:1` in front of
+`tokenizers` leaves every number below unchanged, so the check completes from
+the cache alone. It does not prove nothing was attempted — a request that fails
+and falls back to the cache looks the same from outside — and `prepare` still
+needs the network on a cold cache. The per-call `local_files_only=True` flags
+are the mechanism; this is the end-to-end check on top of them.
+
 All five pinned tokenizers load offline as fast tokenizers. The fixture holds
-12 mentions; each is recovered at both the real budget and the fixture's small
+14 mentions; each is recovered at both the real budget and the fixture's small
 budget, so `unrecovered` is 0 per revision. The default test suite runs neither
 command: the check is opt-in behind `SYM_TOKENIZER_CHECK=1`.
+
+The fixture notes cover the inputs this contract was built for: a seedling and
+`Tea` twice for Unicode and case, `tea` absent then present for a repeated word,
+`green tea` absent then present behind two leading spaces for a repeated
+*phrase*, two mentions that overlap without being the same mention, a
+punctuated sentence sequence for window overlap, and one unpunctuated sentence
+longer than its window for the cut path. The `leading` note also carries
+`unreachable`, the half-open span of code points no token reaches once both
+edges are tightened, which is `[0, 2)` there: its two leading spaces.
+
+## Release gate
+
+`check` returns `release_blocked`, a list of reasons this revision cannot ship.
+An empty list is the only pass, so
+[#27](https://github.com/Rhovian/sym-model/issues/27) reads a verdict instead of
+re-deriving one from the fields beside it. **An empty list is not release
+readiness and not approval of any kind.** It means these checks found nothing
+over the six invented notes; a revision with nothing to compare against never
+reaches the synthetic tie case at all. There is no accuracy, export or device
+evidence behind any of it.
+
+The gate refuses on absent evidence as well as on a mismatch, and it never exits
+early on absence. A revision is blocked when no cached configuration declares a
+position count, when any window exceeds its own budget, when a fixture mention
+is recovered by no window, when the cache and the lock disagree about which
+assets the revision ships, when a revision shipping `spm.model` has no parity
+measured against it or disagrees with it, and when a revision shipping no
+`tokenizer.json` has no reload measured, fails to reproduce the digest pinned
+beside its revision, or changes ids, offsets or model input boundaries on
+reload. A derived file that reproduces and reloads cleanly is still blocked on
+the last reason: making it the release tokenizer is an owner decision.
+
+### What the lock declares
+
+Offline, an absent file cannot be told from a partial cache. Reading absence as
+"this revision ships none" meant a snapshot holding the fast JSON and configs
+but no cached `spm.model` skipped the comparison it was meant to fail, and the
+reference came back clean. The packaging fact is therefore declared as
+`tokenizer_assets` beside each revision in [the lock](../models.lock.toml), and
+the check compares the cache with that declaration in both directions: a
+declared asset the cache lacks and a cached asset the lock does not declare are
+each a fault. Every path is resolved once, into one inventory, before the
+tokenizer is loaded, and that inventory is what the report describes. Resolving
+an asset twice let a `prepare` land in between, so a report could call a file
+missing and still measure it.
+
+The binding stops there. The loader is given the snapshot *directory*, not the
+captured file list, so a `prepare` that adds a file between the resolution and
+the load can leave the loader using it while the report calls it missing. That
+inconsistency is conservative — the missing asset blocks the revision either
+way — but it is not excluded.
+
+### Comparing two tokenizations
+
+Both sides are already in this project's coordinates:
+`SentencePieceProcessor.encode(text, return_type="offset_mapping")` returns
+`ids`, `pieces` and `offsets`, and those offsets are code point indices for a
+string input, verified against the pinned models.
+
+The comparison is positionwise on ids and on **raw** offsets. An earlier version
+of this page reported a second, tightened projection beside the raw one, meant
+to separate a span that moved around the same word from one that quotes a
+different word. It could not actually tell those apart — a marker covering the
+seedling and a marker covering nothing both tighten away, and so do two
+different punctuation spans — so it is gone, and the gate reports one offset
+fault. The concrete classes are described below, where they can be read against
+the cases that produced them.
+
+### Deriving the converted file
+
+A revision shipping `spm.model` and no `tokenizer.json` has one built on every
+load, so the file a release would ship does not exist until it is saved.
+`tokenizers` writes the whole tokenizer — the configuration decides the special
+tokens that bound a model input — into a directory that lives only for that
+call, takes the digest there and reloads from there. The pinned inputs give the
+same bytes every time, so the digest records the conversion and not one run of
+it. For `deberta-v3-base` at the pinned revision:
+
+| Bytes | sha256 |
+| --- | --- |
+| source `spm.model` | `c679fbf93643d19aab7ee10c0b99e460bdbc02fedf34b92b05af343b4af586fd` |
+| derived `tokenizer.json` | `d3695f9463e53c746f18ac0595aa67a74db7b6468f717744fb6e4bedd4dca580` |
+
+The derived digest is pinned as `tokenizer_json_sha256` beside that revision in
+the lock. It records which conversion was verified; it is not approval to ship
+it, and the revision itself is unchanged.
+
+**Nothing is published.** #3 needs a reproducible conversion, a pinned digest
+and a comparison against the exact reloaded files. Handing consumers a
+persistent bundle is [#27](https://github.com/Rhovian/sym-model/issues/27), and
+an earlier version of this check wrote one into `artifacts/` before the digest
+and reload had been compared, so a failed verification could overwrite bytes
+that had passed. A temporary directory removes the publication, the overwrite
+and every question about two calls sharing a path.
+
+### Measured at the pinned revisions
+
+`uv run --locked --extra ml python -m sym_model tokenizers`. Every row reports
+`windows_over_budget` 0 and `unrecovered` 0 over the six fixture notes at two
+budgets each. The parity columns cover seven cases — those six notes plus 30
+repeated `a`s — and apply only to the three revisions that bundle a
+SentencePiece model. The two tagger rows have nothing to compare against, so
+they encode no parity cases at all, the tie included; they are window and
+offset evidence over the six notes and nothing more.
+
+| Candidate | Ships | Same count | Same ids | Same offsets | Blocked |
+| --- | --- | ---: | ---: | ---: | --- |
+| fastino/gliner2-multi-v1 | JSON + model | 7 | 7 | 4 | offsets |
+| fastino/gliner2-base-v1 | JSON + model | 7 | 6 | 4 | ids, offsets |
+| answerdotai/ModernBERT-base | JSON | — | — | — | — |
+| jhu-clsp/ettin-encoder-150m | JSON | — | — | — | — |
+| microsoft/deberta-v3-base | model | 7 | 6 | 4 | ids, offsets, owner approval |
+
+Three of the seven cases differ, for all three of those rows:
+
+- `🌱 Tea, no Tea.` — the fast tokenizer gives the dummy prefix `[0, 1)`, the
+  span the following token also covers, where the model reports it zero width.
+  Nothing about whitespace moves here; the marker simply covers a character.
+- `  I skipped green tea, …` — the first token starts at `1` against the model's
+  `2`, so one of the two leading spaces is attributed differently.
+- the 30 repeated `a`s, where the unigram costs tie. `gliner2-base-v1` and
+  `deberta-v3-base` segment it differently: the fast tokenizer gives
+  `▁a aa aaaaaaaaa aaaaaaaaa aaaaaaaaa` where the model gives
+  `▁a aaaaaaaaa aaaaaaaaa aa aaaaaaaaa`, five tokens and the same coverage
+  either way, so budgets are safe but the ids and offsets differ.
+  `gliner2-multi-v1` segments it identically and agrees on every id; its
+  divergence is the marker again, at position 0.
+
+Only the third changes which token carries which id. An earlier version of this
+page claimed the tie was the only divergence anywhere, which came from dropping
+empty positions before comparing and hid the first two.
+
+For `deberta-v3-base` the derived file reproduces the pinned digest and reloads
+with the same ids and raw offsets on all seven cases, **in both modes**: with
+special tokens and without. Offsets are requested in both, because a reload can
+return the same CLS, token and SEP ids while moving a span only where the
+specials are present. It reports the same two specials to add.
+
+That the reload really reads the derived file is structural — the call is made
+with the temporary directory — and an earlier version of this check tried to
+prove it by comparing two directory names, which observed nothing about the
+tokenizer that was loaded. What is shown instead is that the comparison has
+power, on one input and in each direction in turn. Wrapping the reload so a
+single span moves **only** where the special tokens are present, every id left
+alone, drops the bounded agreement to 0 of 1 while the unbounded stays at 1 of
+1; wrapping it so a single id changes **only** where they are absent, every span
+left alone, does the reverse. Comparing ids alone, comparing offsets alone,
+encoding without specials in both modes, or handing back the original tokenizer
+each score full agreement in one of those runs and so fail it. The digest of the
+file the reload was built from is taken while that directory still exists and
+compared with the digest reported, so a second load of the cache is not the
+same measurement. That is what "the conversion is reproducible" means here and no more:
+not an accuracy, export or device result, and not approval to ship.
 
 ## Unresolved
 
@@ -161,13 +331,21 @@ command: the check is opt-in behind `SYM_TOKENIZER_CHECK=1`.
 - **GLiNER2 schema size.** The 10-token prompt above is a placeholder, so both
   GLiNER2 note budgets are provisional until the real schema is fixed.
 - **DeBERTa tokenizer packaging.** The pinned revision ships `spm.model` and
-  `tokenizer_config.json` but no `tokenizer.json` or `special_tokens_map.json`,
-  so `transformers` converts the SentencePiece model at load time. Against the
-  pinned `spm.model` the conversion agrees on token counts in every case but
-  differs on piece identity for long runs of one repeated character, where the
-  unigram costs tie. Counts match, so budgets are safe; identifiers do not, so
-  a release must ship the converted `tokenizer.json` and be scored with that
-  exact file. [#27](https://github.com/Rhovian/sym-model/issues/27) should not
-  accept a DeBERTa build until that file is pinned and digested.
+  `tokenizer_config.json` but no `tokenizer.json` or `special_tokens_map.json`.
+  The technical half is settled: the conversion is derived offline from the
+  pinned `spm.model`, reproduces the digest pinned beside its revision, and
+  reloads with the same ids, raw offsets and special-token boundaries as the
+  evaluation path on all seven cases. What remains is a decision. Shipping a
+  derived file as the release tokenizer, and digesting it in the lock as the
+  file a candidate is scored with, is the owner's call, and
+  [#27](https://github.com/Rhovian/sym-model/issues/27) cannot accept a DeBERTa
+  build before it. The tie divergence against `spm.model` also still stands.
+- **Where the bundled `spm.model` is authoritative.** All three revisions that
+  ship one disagree with it, and the shipped or derived `tokenizer.json` is what
+  actually loads and what a release would digest. Whether a bundled `spm.model`
+  should be treated as vestigial once a `tokenizer.json` loads, and whether a
+  marker or leading-space span should gate as hard as a different segmentation,
+  are both open and belong to the owner. The gate does not grade them; the
+  three divergent cases are recorded above so the decision can rest on them.
 - **Sentence splitting** is punctuation and newline based. Abbreviations and
   writing systems without spacing punctuation are untested beyond the fixture.

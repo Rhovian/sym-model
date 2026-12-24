@@ -1,9 +1,15 @@
+import hashlib
+import json
 import os
 import re
 import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
 
+from sym_model import Candidate
 from sym_model.records import Prediction, RecordError, Span, merge, word
-from sym_model.tokenization import fixture
+from sym_model.tokenization import FIXTURE, blockers, fixture
 from sym_model.windows import (
     CUT_OVERLAP,
     Offsets,
@@ -17,6 +23,9 @@ from sym_model.windows import (
 # The fixture's declared rule: a token is a run of non-space characters with its
 # leading space, the way a SentencePiece token carries the space before its word.
 TOKEN = re.compile(r"\s*\S+")
+
+#: The shape `blockers` reads: measurement fields beside declared packaging.
+type Report = dict[str, Any]
 
 RAMBLE = "I kept a long unpunctuated list of tea toast rice beans pears plums and more tea"
 
@@ -46,6 +55,16 @@ def prefixed(text: str) -> list[tuple[int, int]]:
     if marks and text[:1].isalnum():
         marks.insert(0, (0, 0))
     return marks
+
+
+def joined(text: str) -> list[tuple[int, int]]:
+    """Words, punctuation and inner spaces apart, with trailing space dropped.
+
+    A sentence stops paying for the space after it once another follows, so
+    assembling costs more than the parts. That is a counterexample to the
+    callback contract, not an encoder we have observed.
+    """
+    return [m.span() for m in re.finditer(r"\w+|[^\w\s]|\s+", text.rstrip())]
 
 
 def decoded(text: str, offsets: Offsets, limit: int, span: tuple[int, int]) -> bool:
@@ -79,6 +98,20 @@ class WindowTest(unittest.TestCase):
             self.assertEqual(pane.tokens, len(chunked(body[pane.start : pane.end])))
             self.assertLessEqual(pane.tokens, 8)
 
+    def test_a_pack_costing_more_than_its_parts_is_shortened(self) -> None:
+        # Summing units bounds the pack only when assembling cannot cost more
+        # than the parts: a sentence's trailing space costs nothing while it is
+        # last and a token once another sentence follows it. Five sentences cost
+        # 14 together and 11 after dropping one, so a single shrink step still
+        # overflows a 10-token budget and an `if` for the loop fails here.
+        body = "Tea. " * 4 + "Tea."
+        # The spans, not just their sizes: returning nothing, or stopping after
+        # the first shortened pack, would satisfy a size-only check.
+        self.assertEqual(
+            [(p.start, p.end, p.tokens) for p in windows(body, joined, 10)],
+            [(0, 15, 8), (10, 24, 8)],
+        )
+
     def test_cut_pieces_fit_the_budget_standing_alone(self) -> None:
         # A piece after the first starts mid-word. Measured in context it looks
         # smaller than it encodes on its own, which is how a window overflows.
@@ -102,6 +135,39 @@ class WindowTest(unittest.TestCase):
         # a zero-width mark. Offsets callbacks are not assumed to advance.
         with self.assertRaises(RecordError):
             windows(RAMBLE, prefixed, 1)
+
+    def test_the_fallback_advances_and_takes_a_shorter_affordable_piece(self) -> None:
+        # `stalling` puts three zero-width marks before its first real one, so
+        # the resume point used to land at or before the piece just taken and
+        # the sentence was never consumed; a regression hangs rather than fails.
+        # `shared` ends two marks on the emoji, so the mark at the budget is
+        # unaffordable where a shorter prefix is not: walking backwards finds
+        # it. `late` can only be cut at its last mark, past the budget, with a
+        # trailing space belonging to no token, which backwards never reaches.
+        def stalling(text: str) -> list[tuple[int, int]]:
+            return [(0, 0), (0, 0), (0, 0), (0, 1), (1, 2)][: 4 + (len(text) > 1)]
+
+        def shared(text: str) -> list[tuple[int, int]]:
+            return [m for m in ((0, 1), (1, 2), (1, 2), (2, 3)) if m[1] <= len(text)]
+
+        def late(text: str) -> list[tuple[int, int]]:
+            fixed = {"abc ": [(0, 2), (2, 3)], "ab": [(0, 1), (1, 2)], "abc": [(0, 3)], " ": []}
+            return fixed.get(text, [(0, len(text))])
+
+        self.assertEqual(
+            [(p.start, p.end, p.cut) for p in windows("ab", stalling, 4)],
+            [(0, 1, True), (1, 2, True)],
+        )
+        self.assertEqual(
+            [(p.start, p.end, p.tokens) for p in windows("A\U0001f331B", shared, 2)],
+            [(0, 1, 1), (1, 2, 1), (2, 3, 1)],
+        )
+        # The last mark is a boundary even though its end leaves the trailing
+        # space uncovered, which is the case a backwards-only search refuses.
+        self.assertEqual(
+            [(p.start, p.end, p.tokens) for p in windows("abc ", late, 1)],
+            [(0, 3, 1), (3, 4, 0)],
+        )
 
     def test_mention_across_a_cut_survives_only_within_the_overlap(self) -> None:
         # At a 6-token budget the cap leaves a 1-token repeat, so the
@@ -186,15 +252,43 @@ class MappingTest(unittest.TestCase):
 class FixtureTest(unittest.TestCase):
     """The checked-in fixture is what #22 and #27 consume, so it cannot drift."""
 
+    def test_the_fixture_carries_what_consumers_are_promised(self) -> None:
+        # The documented budget example is a real subtraction, not prose, and
+        # the pinned check compares its own measurement against it.
+        example = json.loads(FIXTURE.read_text(encoding="utf-8"))["budget_example"]
+        self.assertEqual(
+            budget(
+                example["window"],
+                special=example["special_tokens"],
+                schema=example["schema_tokens"],
+            ),
+            example["content_budget"],
+        )
+        # One repeated word and one repeated phrase, each quoted at two
+        # distinct ranges with opposite claims, both notes required present.
+        # Recovery ignores the claim, so nothing else sees a flipped flag, a
+        # label shrunk to its last word, a reused range or a dropped note.
+        notes = {note["id"]: note for note in fixture()}
+        for note_id, words in (("repeat", 1), ("leading", 2)):
+            note = notes[note_id]
+            quoted = {note["text"][m["start"] : m["end"]] for m in note["mentions"]}
+            with self.subTest(id=note_id):
+                self.assertEqual(len(quoted), 1)
+                self.assertEqual(len(quoted.pop().split()), words)
+                self.assertEqual(len({(m["start"], m["end"]) for m in note["mentions"]}), 2)
+                self.assertEqual({m["had"] for m in note["mentions"]}, {True, False})
+        self.assertTrue(notes["leading"]["text"].startswith("  "))
+
     def test_consumer_fixture_matches_this_module(self) -> None:
         for note in fixture():
             text, limit = note["text"], note["budget"]
             with self.subTest(id=note["id"]):
+                panes = windows(text, spaced, limit)
                 self.assertEqual([list(s) for s in sentences(text)], note["sentences"])
                 self.assertEqual(
                     [
                         {"start": p.start, "end": p.end, "tokens": p.tokens, "cut": p.cut}
-                        for p in windows(text, spaced, limit)
+                        for p in panes
                     ],
                     note["windows"],
                 )
@@ -209,6 +303,19 @@ class FixtureTest(unittest.TestCase):
                         [len(text[:i].encode("utf-16-le")) // 2 for i in (start, end)],
                         mention["utf16"],
                     )
+                    # Some window hands every declared mention back, the
+                    # guarantee #22 relies on before trusting a window.
+                    self.assertTrue(decoded(text, spaced, limit, (start, end)))
+                # A declared gap must really be unreachable. Only a run of
+                # leading spaces makes one: the first token starts inside it,
+                # and tightening pulls its edge past the whole run.
+                gap = note.get("unreachable")
+                if gap is not None:
+                    # Both ends: the run starts where the note does and the
+                    # first token's tightened edge lands just past it.
+                    self.assertEqual(gap[0], 0)
+                    self.assertLess(gap[0], gap[1])
+                    self.assertEqual(locate(panes[0], *spaced(text)[0], text), (gap[1], gap[1] + 1))
                 raw = note.get("window_hits")
                 if raw is not None:
                     hits = [
@@ -230,6 +337,100 @@ class FixtureTest(unittest.TestCase):
                     )
 
 
+#: What a revision's lock entry can declare, abbreviated for the table below.
+JSON = ("tokenizer.json",)
+MODEL = ("spm.model",)
+BOTH = ("tokenizer.json", "spm.model")
+
+
+class ReleaseGateTest(unittest.TestCase):
+    """#27 reads a verdict, so an unverified revision must come back blocked.
+
+    The gate is the one piece of this module with no cache behind it, so its
+    branches are driven from reports here. Everything those reports claim is
+    checked against the real producers in `PinnedTokenizerTest`.
+    """
+
+    #: Evidence with every measure agreeing, for a revision bundling a model.
+    SPM: dict[str, Any] = {
+        "cases": 7,
+        "same_token_count": 7,
+        "identical_ids": 7,
+        "identical_offsets": 7,
+    }
+    CONV: dict[str, Any] = {
+        "cases": 7,
+        "reproduces_pinned": True,
+        "same_unbounded": 7,
+        "same_bounded": 7,
+        "special_tokens": 2,
+        "reload_special_tokens": 2,
+    }
+
+    def report(self, ships: tuple[str, ...], **changes: Any) -> Report:
+        """A report with nothing outstanding, for a revision shipping `ships`."""
+        base: Report = {
+            "declared_positions": 8192,
+            "windows_over_budget": 0,
+            "unrecovered": 0,
+            "declared_assets": list(ships),
+            "missing_assets": [],
+            "undeclared_assets": [],
+            "sentencepiece": dict(self.SPM) if "spm.model" in ships else None,
+            "conversion": dict(self.CONV) if ships == MODEL else None,
+        }
+        return base | changes
+
+    def test_a_clean_verdict_needs_every_expected_measurement(self) -> None:
+        # A tagger with no bundled model, and a revision whose packaged file
+        # agrees with the model beside it, have nothing outstanding.
+        self.assertEqual(blockers(self.report(JSON)), [])
+        self.assertEqual(blockers(self.report(BOTH)), [])
+        # A derived file that reproduces its digest and reloads unchanged, down
+        # to the special tokens, is still not the release tokenizer.
+        approval = blockers(self.report(MODEL))
+        self.assertEqual(len(approval), 1)
+        self.assertIn("needing owner approval", approval[0])
+
+    def test_a_mismatch_or_missing_evidence_blocks_a_release(self) -> None:
+        spm, conv = self.SPM, self.CONV
+        # Each row removes one measurement or one agreement and names the
+        # reason only it produces. The count is asserted too, so a gate that
+        # blocks everything fails these rows as surely as one that blocks
+        # nothing. Derived rows carry the owner-approval reason as well.
+        for ships, changes, faults, reason in (
+            (JSON, {"declared_positions": None}, 1, "window unverified"),
+            # An over-budget window is truncated at inference, so a report
+            # carrying one can never be clean whatever else it measured.
+            (JSON, {"windows_over_budget": 1}, 1, "exceeds its own budget"),
+            (JSON, {"unrecovered": 1}, 1, "recovered by no window"),
+            ((), {}, 1, "declares no tokenizer assets"),
+            (BOTH, {"missing_assets": ["spm.model"], "sentencepiece": None}, 2, "not hold it"),
+            (JSON, {"undeclared_assets": ["spm.model"]}, 1, "lock does not declare it"),
+            (BOTH, {"sentencepiece": None}, 1, "no parity evidence"),
+            (BOTH, {"sentencepiece": spm | {"same_token_count": 6}}, 1, "token counts differ"),
+            (BOTH, {"sentencepiece": spm | {"identical_ids": 6}}, 1, "token ids differ"),
+            (BOTH, {"sentencepiece": spm | {"identical_offsets": 6}}, 1, "token offsets differ"),
+            (MODEL, {"conversion": None}, 1, "no reload evidence"),
+            (MODEL, {"conversion": conv | {"reproduces_pinned": False}}, 2, "reproduce the digest"),
+            (MODEL, {"conversion": conv | {"same_unbounded": 6}}, 2, "offsets (same_unbounded)"),
+            # Only the bounded call carries CLS and SEP, so a span that moves
+            # only there is invisible to the unbounded comparison.
+            (MODEL, {"conversion": conv | {"same_bounded": 6}}, 2, "offsets (same_bounded)"),
+            (MODEL, {"conversion": conv | {"reload_special_tokens": 1}}, 2, "the special tokens"),
+        ):
+            with self.subTest(reason=reason):
+                found = blockers(self.report(ships, **changes))
+                self.assertTrue(any(reason in fault for fault in found), found)
+                self.assertEqual(len(found), faults, found)
+
+
+#: Each reason the pinned revisions earn, written once.
+IDS = "token ids differ from the pinned"
+OFFSETS = "token offsets differ from the pinned"
+APPROVAL = "needing owner approval"
+
+
 @unittest.skipUnless(
     os.environ.get("SYM_TOKENIZER_CHECK", "0") not in ("", "0"),
     "set SYM_TOKENIZER_CHECK=1 after prepare",
@@ -237,22 +438,195 @@ class FixtureTest(unittest.TestCase):
 class PinnedTokenizerTest(unittest.TestCase):
     """Opt-in, outside the default suite: needs `python -m sym_model prepare`."""
 
-    def test_every_pinned_tokenizer_windows_and_recovers_offline(self) -> None:
-        from sym_model import CANDIDATES
+    #: Per revision: the cases whose ids agree, and the reasons it earns. A
+    #: count alone let one fault stand in for another, and deriving the id
+    #: expectation from the reason text made one assertion out of two.
+    EXPECTED = {
+        "fastino/gliner2-multi-v1": (7, (OFFSETS,)),
+        "fastino/gliner2-base-v1": (6, (IDS, OFFSETS)),
+        "microsoft/deberta-v3-base": (6, (IDS, OFFSETS, APPROVAL)),
+    }
+
+    def reported(self, name: str) -> Report:
+        """`check` for one candidate, skipping only this candidate's subtest."""
         from sym_model.tokenization import NotCached, check
 
-        for name in CANDIDATES:
+        try:
+            return check(name)
+        except NotCached as error:
+            self.skipTest(str(error))
+
+    def test_every_pinned_tokenizer_windows_and_recovers_offline(self) -> None:
+        from sym_model import CANDIDATES
+        from sym_model.tokenization import cases, fixture, inventory
+
+        texts = cases(fixture())
+        # Distinct here, not merely in the fixture: duplicating an agreeing note
+        # inside `cases` would otherwise leave every total below unchanged.
+        self.assertEqual(len(set(texts)), len(texts))
+        example = json.loads(FIXTURE.read_text(encoding="utf-8"))["budget_example"]
+        for name, spec in CANDIDATES.items():
             with self.subTest(name=name):
-                try:
-                    report = check(name)
-                except NotCached as error:
-                    # Only an unprepared cache skips. An unreadable asset raises
-                    # OSError, and a tokenizer fault raises RecordError, so both
-                    # fail here rather than passing for want of a cache.
-                    self.skipTest(str(error))
+                report = self.reported(name)
                 self.assertTrue(report["fast"])
+                self.assertEqual(report["revision"], spec["revision"])
                 # Assert the overflow guard over a path that actually ran.
                 self.assertNotEqual(report["cut_windows"], 0)
                 # A window over its own budget is truncated at inference.
                 self.assertEqual(report["windows_over_budget"], 0)
                 self.assertEqual(report["unrecovered"], 0)
+                self.assertEqual(report["mentions"], sum(len(n["mentions"]) for n in fixture()))
+                # The positions come from the checkpoint, read here straight out
+                # of the cached configuration rather than through `positions`,
+                # so substituting the lock's number on both sides fails.
+                config = inventory(name).found[report["positions_source"]]
+                declared = json.loads(config.read_text(encoding="utf-8"))
+                self.assertEqual(report["declared_positions"], declared["max_position_embeddings"])
+                # The schema is charged to the extractors only. Every fixture
+                # note fits any real budget, so only this ties the arithmetic
+                # to the numbers `check` used.
+                self.assertEqual(
+                    report["content_budget"],
+                    min(spec["window"], report["declared_positions"])
+                    - report["special_tokens"]
+                    - report["schema_tokens"],
+                )
+                self.assertEqual(report["schema_tokens"] > 0, spec["family"] == "gliner2")
+                self.assertEqual(report["declared_assets"], list(spec["tokenizer_assets"]))
+                self.assertEqual((report["missing_assets"], report["undeclared_assets"]), ([], []))
+                if name == example["candidate"]:
+                    self.assertEqual(report["content_budget"], example["content_budget"])
+                    self.assertEqual(report["schema_tokens"], example["schema_tokens"])
+                self.verdict(report, spec, *self.EXPECTED.get(name, (7, ())), len(texts))
+
+    def verdict(
+        self, report: Report, spec: Candidate, ids: int, due: tuple[str, ...], wanted: int
+    ) -> None:
+        """Check the evidence behind the verdict, not only the verdict."""
+        found = report["release_blocked"]
+        self.assertEqual(len(found), len(due), found)
+        for reason, phrase in zip(found, due, strict=True):
+            self.assertIn(phrase, reason)
+        spm, derived = report["sentencepiece"], report["conversion"]
+        # Evidence exists exactly where the lock says the revision bundles a
+        # model, and a conversion only where it ships no file of its own.
+        ships = spec["tokenizer_assets"]
+        self.assertEqual(spm is None, "spm.model" not in ships)
+        self.assertEqual(derived is None, "spm.model" not in ships or "tokenizer.json" in ships)
+        if spm is None:
+            return
+        self.assertEqual(spm["cases"], wanted)
+        self.assertEqual(spm["same_token_count"], wanted)
+        self.assertEqual(spm["identical_ids"], ids)
+        # Four of the seven agree raw, pinned so a disagreeing case cannot be
+        # swapped out and the distinctness above keeps one from being copied in.
+        self.assertEqual(spm["identical_offsets"], 4)
+        if derived is None:
+            return
+        self.assertEqual(derived["derived_sha256"], spec["tokenizer_json_sha256"])
+        self.assertTrue(derived["reproduces_pinned"])
+        self.assertEqual(derived["cases"], wanted)
+        for field in ("same_unbounded", "same_bounded"):
+            self.assertEqual(derived[field], wanted, field)
+        self.assertEqual(derived["reload_special_tokens"], report["special_tokens"])
+
+    def test_the_producer_computes_packaging_and_loads_the_pinned_path(self) -> None:
+        import transformers
+
+        from sym_model.tokenization import cached, inventory
+
+        name = "fastino/gliner2-multi-v1"
+        seen: list[str] = []
+
+        def partial(candidate: str, asset: str) -> Path | None:
+            seen.append(asset)
+            return None if (candidate, asset) == (name, "spm.model") else cached(candidate, asset)
+
+        # Packaging is computed by `inventory`, so hide a declared asset from
+        # resolution rather than handing the gate a report that says so.
+        resolve = transformers.AutoTokenizer.from_pretrained
+        with (
+            mock.patch("sym_model.tokenization.cached", partial),
+            mock.patch.object(
+                transformers.AutoTokenizer, "from_pretrained", wraps=resolve
+            ) as loader,
+        ):
+            report = self.reported(name)
+        # Resolved once: a second lookup could straddle a `prepare` and leave
+        # the report describing a load it did not measure.
+        self.assertEqual(seen.count("spm.model"), 1)
+        # The loader is given the resolved snapshot directory, not the
+        # repository id, which a same-named local directory would shadow.
+        self.assertEqual(
+            loader.call_args_list[0].args[0],
+            str(inventory(name).found["tokenizer_config.json"].parent),
+        )
+        self.assertEqual(report["missing_assets"], ["spm.model"])
+        self.assertIsNone(report["sentencepiece"])
+        self.assertEqual(len(report["release_blocked"]), 2)
+        self.assertIn("does not hold it", report["release_blocked"][0])
+        self.assertIn("no parity evidence", report["release_blocked"][1])
+
+    def test_the_reload_and_the_digest_are_really_measured(self) -> None:
+        """The reload reads the staged bytes, and both halves of a pair count."""
+        import transformers
+
+        from sym_model import CANDIDATES
+        from sym_model.tokenization import conversion, encoded, inventory, load
+
+        name = "microsoft/deberta-v3-base"
+        # The digest is compared against bytes, so a hard-wired True fails.
+        spec = CANDIDATES[name] | {"tokenizer_json_sha256": "0" * 64}
+        with mock.patch.dict(CANDIDATES, {name: spec}):
+            report = self.reported(name)
+        derived = report["conversion"]
+        self.assertEqual(derived["derived_sha256"], CANDIDATES[name]["tokenizer_json_sha256"])
+        self.assertFalse(derived["reproduces_pinned"])
+        self.assertIn("does not reproduce the digest", str(report["release_blocked"]))
+
+        held = inventory(name)
+        tokenizer = load(held)
+        texts = ["I made tea."]
+        modes = (encoded(tokenizer, texts, bounded=False), encoded(tokenizer, texts, bounded=True))
+
+        class Shifted:
+            """The reload, with one component of one mode left disagreeing."""
+
+            def __init__(self, inner: Any, specials: bool) -> None:
+                self.inner, self.specials = inner, specials
+
+            def __call__(self, text: str, **kwargs: Any) -> Any:
+                out = self.inner(text, **kwargs)
+                if bool(kwargs.get("add_special_tokens")) != self.specials:
+                    return out
+                if self.specials:  # a span moves, every id intact
+                    marks = list(out["offset_mapping"])
+                    marks[-2] = (0, 0)
+                    out["offset_mapping"] = marks
+                else:  # an id changes, every span intact
+                    out["input_ids"] = [out["input_ids"][0] + 1, *out["input_ids"][1:]]
+                return out
+
+            def num_special_tokens_to_add(self) -> int:
+                return int(self.inner.num_special_tokens_to_add())
+
+        resolve = transformers.AutoTokenizer.from_pretrained
+        for specials, expected in ((True, (1, 0)), (False, (0, 1))):
+            staged: list[str] = []
+
+            def reload(
+                *args: Any, specials: bool = specials, seen: list[str] = staged, **kwargs: Any
+            ) -> Any:
+                # Digest the file handed to this reload while its directory
+                # still exists, so a load of the cache cannot pass for it.
+                seen.append(
+                    hashlib.sha256((Path(args[0]) / "tokenizer.json").read_bytes()).hexdigest()
+                )
+                return Shifted(resolve(*args, **kwargs), specials)
+
+            with self.subTest(specials=specials):
+                with mock.patch.object(transformers.AutoTokenizer, "from_pretrained", reload):
+                    shifted = conversion(tokenizer, held, texts, modes)
+                self.assertEqual((shifted["same_unbounded"], shifted["same_bounded"]), expected)
+                self.assertEqual(staged, [shifted["derived_sha256"]])
+                self.assertEqual(shifted["reload_special_tokens"], 2)

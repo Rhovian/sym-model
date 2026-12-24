@@ -205,6 +205,70 @@ transitive ones through `gliner2[train]`, since the tagger family needs the
 converter too. Details and the per-candidate budgets are in
 [the window contract](tokenization.md).
 
+### 2026-12-24 · The DeBERTa conversion is reproducible, and still not approved
+
+Placed beside the window budget entry above because it continues the same
+measurement for [issue 3](https://github.com/Rhovian/sym-model/issues/3), not
+the annotation work around it.
+
+**Status and scope** · Tokenizer and configuration assets only, from the cache
+`prepare` filled. No weights were downloaded, no candidate was trained and no
+revision, window limit, roster entry or dependency changed. Nothing here is a
+dev measurement and nothing here is an approval.
+
+**Decision** · `deberta-v3-base` ships no `tokenizer.json`, so the file a
+release would ship is derived on load. It is now derived offline from the
+pinned `spm.model` into a directory that lives only for that call, with source
+`c679fbf9…586fd` and derived `d3695f94…ca580`; the derived digest is pinned as
+`tokenizer_json_sha256` beside that revision in [the lock](../models.lock.toml)
+and reproduces byte for byte. Reloading that exact file matches the evaluation
+path on token ids and raw code point offsets in all seven cases, in both modes,
+with special tokens and without, and reports the same two specials to add.
+Wrapping that reload so one span moves only where the special tokens are
+present, every id untouched, drops the bounded agreement to 0 of 1 on a single
+input and leaves the unbounded at 1 of 1; moving one id only where they are
+absent does the reverse. Both halves of each pair are therefore compared, in
+both modes, against the exact bytes that were digested. That is a one-input
+control, not a seven-case result.
+Nothing is published: a persistent bundle for consumers is
+[issue 27](https://github.com/Rhovian/sym-model/issues/27), and publishing one
+here let a failed verification overwrite bytes that had passed. Recording the
+digest was chosen over committing the artifact, which would put an 8.7 MB
+generated file in a public repository, and over leaving the conversion
+unidentified, which is what made the mismatch unactionable. The revision is
+untouched: a digest records which conversion was verified and is not approval
+to ship it.
+
+Which assets a revision ships is now declared as `tokenizer_assets` in the lock
+rather than inferred from the cache. Offline the two cannot be told apart, and
+inferring it meant a snapshot that merely lacked a cached `spm.model` skipped
+the comparison it was meant to fail and the reference came back clean. The
+alternative, treating absence as "ships none", was rejected for exactly that
+reason.
+
+**Evidence** · Parity compares token ids and code point offsets positionwise
+through `encode(text, return_type="offset_mapping")`, whose offsets are code
+point indices for a string input, verified against the pinned models. That
+corrects the earlier figures: raw offsets agree on 4 of 7 cases, not 6, and the
+repeated-character tie is **not** the only divergence. Two further cases differ
+— a dummy prefix given the span of the token after it, and one of two leading
+spaces attributed differently — and both were hidden by dropping empty positions
+before comparing. Only the tie changes which token carries which id. Token ids
+agree on 7 of 7 cases for `gliner2-multi-v1` and 6 of 7 for the other two, and
+three of five revisions are blocked. A tightened second projection was tried and
+removed: it could not separate a moved space from a marker covering a character,
+so the gate reports one offset fault and this page records the cases. The gate
+also refuses on absent evidence, on any over-budget window, and on a cache that
+disagrees with the lock about packaging. Commands and per-candidate numbers are
+in [the window contract](tokenization.md#release-gate).
+
+**Gaps** · Whether a bundled `spm.model` is vestigial once a `tokenizer.json`
+loads, whether marker and whitespace attribution should gate as hard as a
+different segmentation, and whether a derived file may become the release
+tokenizer are all open and belong to the owner. The tie case is synthetic. An
+unreachable endpoint shows the check completes from the cache; it does not show
+that nothing was attempted.
+
 ### 2026-12-22 · Predeclared the matrix and made runs traceable
 
 **Status and scope** · Fixture work for

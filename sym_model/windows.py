@@ -8,6 +8,7 @@ re-encodes the note: every window is a verbatim slice of the text it was given.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import chain
 
 from .records import RecordError, word
 
@@ -76,26 +77,38 @@ def _cut(
         if len(marks) <= limit:
             pieces.append((first, end, len(marks)))
             break
-        take = limit
-        # A zero-width marker must not stall the cut, so a piece spans a character.
-        stop = first + max(marks[take - 1][1], 1)
-        size = len(offsets(text[first:stop]))
-        if size > limit:
-            raise RecordError("a window piece does not fit the budget on its own")
+        # Look for a token boundary whose prefix fits standing alone. Nothing
+        # requires a callback to charge a longer prefix more: two marks can
+        # share a character, and encoding a longer prefix can merge tokens the
+        # shorter one split. Try the mark at the budget first, then shorter
+        # prefixes, then longer ones up to and including the last mark, whose
+        # end need not reach the end of the text: trailing whitespace belongs to
+        # no token under this contract. Raise only when no boundary works.
+        for take in chain(range(limit, 0, -1), range(limit + 1, len(marks) + 1)):
+            # A zero-width marker must not stall the cut, so a piece spans a character.
+            stop = first + max(marks[take - 1][1], 1)
+            size = len(offsets(text[first:stop]))
+            if size <= limit:
+                break
+        else:
+            raise RecordError("no token boundary splits this sentence within the budget")
         pieces.append((first, stop, size))
-        # Step back so a mention across the cut stays whole once. The cap holds
-        # `back` above 1 while it is below `take`, so the cut moves forward.
+        # Step back so a mention across the cut stays whole once, then insist the
+        # cut moves: repeated or zero-width ends can leave `back` pointing at or
+        # before `first`, and the sentence would never be consumed.
         back = max(1, take - min(CUT_OVERLAP, limit // 4))
-        first = first + marks[back - 1][1] if back < take else stop
+        resume = first + marks[back - 1][1] if back < take else stop
+        first = resume if resume > first else stop
     return pieces
 
 
 def _units(text: str, offsets: Offsets, limit: int) -> list[tuple[int, int, int, bool]]:
     """Sentences, with any sentence longer than a whole window cut into pieces.
 
-    Each unit carries the cost of encoding it on its own. Standing alone is the
-    most a unit can ever cost, because a leading marker disappears and tokens
-    merge once it follows other text, so summing units can only overestimate.
+    Each unit carries the cost of encoding it on its own, which is what the
+    packing starts from. For the vocabularies here a unit costs no more in
+    company than alone, so the sum is usually an upper bound, but nothing
+    requires that of a callback and `windows` does not rely on it.
     """
     units = []
     for start, end in sentences(text):
@@ -113,6 +126,12 @@ def windows(text: str, offsets: Offsets, limit: int) -> list[Window]:
     Consecutive windows overlap by their boundary sentence so a mention near a
     break is seen whole at least once. Callers must merge the duplicate hits.
     Every returned window is sized by its own slice and holds at most `limit`.
+
+    Summing the units only bounds the pack when assembling text cannot cost more
+    than its parts. A callback that charges a separator, or that drops trailing
+    whitespace a unit was paying for, breaks that, so the assembled slice is
+    measured and the pack is shortened until the measurement itself fits. A pack
+    of one unit always fits, because `_units` sized every unit on its own.
     """
     if limit < 1:
         raise RecordError("window limit must be positive")
@@ -124,9 +143,12 @@ def windows(text: str, offsets: Offsets, limit: int) -> list[Window]:
         while last < len(units) and (last == first or total + units[last][2] <= limit):
             total += units[last][2]
             last += 1
-        # The sum bounds the window from above, so the pack already fits. Record
-        # what the assembled slice really costs rather than that upper bound.
         tokens = len(offsets(text[units[first][0] : units[last - 1][1]]))
+        while tokens > limit and last - 1 > first:
+            last -= 1
+            tokens = len(offsets(text[units[first][0] : units[last - 1][1]]))
+        if tokens > limit:
+            raise RecordError("a window does not fit the budget on its own")
         cut = any(unit[3] for unit in units[first:last])
         packed.append(Window(units[first][0], units[last - 1][1], tokens, cut))
         if last >= len(units):
@@ -140,7 +162,7 @@ def locate(window: Window, start: int, end: int, text: str) -> tuple[int, int]:
 
     SentencePiece tokens carry their leading space and a token may trail into
     punctuation, so both decoded edges are tightened onto word characters, the
-    rule the reader enforces. The note itself is never normalized.
+    rule the reader enforces. The note is never normalized, trimmed or folded.
     """
     first, stop = window.start + start, window.start + end
     if not 0 <= start < end or stop > window.end:
