@@ -600,20 +600,20 @@ or kind filter to account for and no baseline to measure a model against, so
 `sym_model/rules.py` now holds an independently versioned lexicon, a
 deterministic matcher with explicit abstention and the real context and kind
 rules, which the scorer runs on a raw pass: the baseline and a raw model pass
-execute the same filtering. The run type and the prediction stage together decide which evidence a decision
-run needs: a report identifies the rule steps it executed here, computed rather
-than declared, and publishes nothing for a step that ran upstream or not at all,
+execute the same filtering. The run type and the prediction stage together
+decide which evidence a decision run needs: a report identifies the rule steps
+it executed here, computed rather than declared, and publishes nothing for a
+step that ran upstream or not at all,
 an already filtered pass declaring `filters.context` and `filters.kinds` instead
 and those being checked for shape alone. Mechanics and counters are in
 [stage accounting](protocol.md#stage-accounting) and
 [evidence by run type](protocol.md#evidence-by-run-type). Final draft quality is
 still what `metrics` reports and still the basis for selection.
 
-**Measured** · Based on `b606817` with uncommitted review fixes, so every run
-below records a null source revision and a decision run refuses on that ground
-alone. Python 3.14.11, macOS Darwin 25.6.0 `arm64`, `uv run --locked`, no ML
-extra. Lexicon
-version 0.1.0, 16 terms. Inputs: nine invented notes,
+**Measured** · Source revision `c413653`, a clean checkout, so each decision run
+records its revision and succeeds. Python 3.14.11, macOS Darwin 25.6.0 `arm64`,
+`uv run --locked`, no ML extra. Lexicon version 0.1.0, 16 terms. Inputs: nine
+invented notes,
 [`examples/baseline.jsonl`](../examples/baseline.jsonl), SHA-256 `519a7dc7…`,
 covering a delayed occurrence, a correction, another person, a pet, a quoted
 instruction, an object, an empty note, a vague term and an abstention.
@@ -661,16 +661,28 @@ configuration and training digests, the epoch history, the training command,
 upstream filter digests. The baseline sidecar holds no placeholder. Each marks
 the evidence its run type has none of inapplicable rather than filling it in.
 
-**Checks** · Each of the three paths was run with its sidecar and printed
-`missing: ['source_revision']`, `conflicts: []`, and exactly the rule identities
-its run executed. `source_revision` is the only gap, and it is the uncommitted
-tree rather than the evidence: at `b606817`, before these fixes, the same three
-commands under `--mode decision` on a clean checkout each printed that revision,
-`missing: []`, `conflicts: []` and compared `reproduced: true` against a repeat
-run. Those fixes moved the rule digests, so all three sidecars were regenerated
-and the clean-commit decision runs are re-recorded on the next commit rather
-than carried over. Formatting, lint, typing, the test suite and the CPU smoke
-check run in CI on push and are not restated here.
+**Checks** · All three decision paths at `c413653`, each run twice:
+
+```sh
+uv run --locked python -m sym_model baseline examples/baseline.jsonl \
+  --threshold 0.70 --mode decision --lineage examples/baseline-lineage.json
+uv run --locked python -m sym_model evaluate examples/notes.jsonl \
+  examples/predictions.jsonl --candidate fixture --threshold 0.70 --stage raw \
+  --mode decision --lineage examples/raw-lineage.json
+uv run --locked python -m sym_model evaluate examples/notes.jsonl \
+  examples/predictions.jsonl --candidate fixture --threshold 0.70 \
+  --build onnx-int8 --mode decision --lineage examples/lineage.json
+```
+
+Each printed `source_revision` `c413653…`, `missing: []`, `conflicts: []` and
+exactly the rule identities its run executed, and `python -m sym_model lineage`
+on each repeated pair printed `reproduced: true`, `verified: [true, true]` and
+`changed: []`. Evidence a build has no step for is refused: the same filtered
+sidecar under the default `--build native` exits 2 naming `run.export.runtime`,
+`run.export.sha256`, `run.quantization.method` and `run.quantization.sha256`,
+and under `--build onnx-fp32` the two quantization paths, with no report
+written. Formatting, lint, typing, the test suite and the CPU smoke check run in
+CI on push and are not restated here.
 
 **Compatibility** · A run scored `--stage filtered`, the default, is unaffected
 by the rules now being implemented, so an existing prefiltered result holds on

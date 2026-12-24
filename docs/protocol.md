@@ -331,10 +331,11 @@ On the nine invented notes in `examples/baseline.jsonl` at threshold 0.70:
 
 The dictionary alone drafts eight wrong items: a delayed porridge, a retracted
 rice and the separate later mention of that rice, another person's coffee, a
-pet's water, two items inside a quoted instruction, and a tea towel. The context stage prevents seven of those wrong drafts and costs one real
-item, a tea the writer did have in a clause that also says they skipped
-breakfast. The kind stage removes the tea towel. The threshold costs one further
-real item, a vague `ache` the lexicon is only 0.60 confident in, and the matcher
+pet's water, two items inside a quoted instruction, and a tea towel. The
+context stage prevents seven of those and costs one real item, a tea the writer
+did have in a clause that also says they skipped breakfast. The kind stage
+removes the tea towel. The threshold costs one further real item, a vague
+`ache` the lexicon is only 0.60 confident in, and the matcher
 abstained on one `ginger`, which is why `found` is 4 of 7 rather than 6.
 
 ### Where no rule evidence exists

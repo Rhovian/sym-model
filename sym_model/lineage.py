@@ -398,14 +398,16 @@ def conflicts(
 
     Evidence the run type has none of contradicts it too. A rules-only baseline
     naming a checkpoint or a training command has fabricated model provenance,
-    so only the explicit sentinel may stand at such a path.
+    so only the explicit sentinel may stand at such a path. A binding this run
+    has no shape for is ignored rather than raised on.
     """
     shapes, (_, barred) = _shapes(build), _expected(run_type, stage, build)
     stated = tuple(f"run.{path}" for path in barred if at(run, path) not in (None, INAPPLICABLE))
+    checked = {p: v for p, v in bindings.items() if p in shapes and p not in barred}
     return stated + tuple(
         f"run.{path}"
-        for path, expected in bindings.items()
-        if path not in barred and _valid(shapes[path], value := at(run, path)) and value != expected
+        for path, expected in checked.items()
+        if _valid(shapes[path], value := at(run, path)) and value != expected
     )
 
 

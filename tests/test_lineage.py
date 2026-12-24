@@ -330,6 +330,8 @@ class ProvenanceTest(unittest.TestCase):
             ),
             # A field that is absent is reported as missing, never as agreeing.
             ({}, bindings, ()),
+            # A binding with no shape on this run is ignored, not raised on.
+            (sidecar(), {"rules.version": "0.1.0"}, ()),
         )
         for run, declared, named in cases:
             with self.subTest(named=named):

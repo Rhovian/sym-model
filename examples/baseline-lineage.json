@@ -1,5 +1,5 @@
 {
-  "_comment": "Invented provenance for the fixture decision run of the rules baseline. A rules-only run has no checkpoint, tokenizer, training history, training command, export or quantization, so each is marked inapplicable rather than filled in; marking any required field inapplicable is a gap instead. Every digest here is computed, none invented: data_manifest.notes and data_manifest.sha256 are both the SHA-256 of examples/baseline.jsonl, because for a fixture the note set is its own manifest; outputs.predictions is the SHA-256 of what the matcher produced; and the rules digests come from the code and tables that actually ran. A rules run has no separate configuration, since its threshold and post-processing are recorded under filters, so the optional configuration.sha256 is absent rather than filled in. Keep a real sidecar in private storage.",
+  "_comment": "Invented provenance for the fixture decision run of the rules baseline. A rules-only run has no checkpoint, tokenizer, training history or training command, so each carries the inapplicable sentinel rather than a value; marking any required field inapplicable is a gap instead. It is native, so export and quantization are simply absent, which the protocol allows equally. The lexicon version is reported from the code and never compared with a declaration, so none is made here. Every digest here is computed, none invented: data_manifest.notes and data_manifest.sha256 are both the SHA-256 of examples/baseline.jsonl, because for a fixture the note set is its own manifest; outputs.predictions is the SHA-256 of what the matcher produced; and the rules digests come from the code and tables that actually ran. A rules run has no separate configuration, since its threshold and post-processing are recorded under filters, so the optional configuration.sha256 is absent rather than filled in. Keep a real sidecar in private storage.",
   "checkpoint": "inapplicable",
   "tokenizer": "inapplicable",
   "epochs": "inapplicable",
@@ -25,7 +25,6 @@
   "rules": {
     "label_schema": "60ae2a2d41744d3846d4392f65671db9851e3d9fd315b1029f328964fd91fd40",
     "rule_set": "d0952f31229abb2bdc0a5478a07aaef3da41fb7a422fb0b175c9aab90502c384",
-    "version": "0.1.0",
     "matcher": "8cfa5c58234b9bcf6ced6c41fb706d54f71713b4daea2f845d21a5f7798ea164",
     "lexicon": "0b1eb602ae3ed38ba090a1a9edecd29b304bf612ad325d3b2ef7e36e350a2995",
     "context": "92f94f6e88a4a58dea6d79898ea6f5b3b963c3fd6941937bd81e5fa8c12bf2ac",
