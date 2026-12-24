@@ -45,6 +45,32 @@ and counted. Investigate any drops before relying on a report.
 1. Keep predictions with `had=true` and `score >= threshold`. Count identical
    drafts once. The CLI expects any context and kind filters to have already
    run. The fixture intentionally includes a false event.
+
+   Before the occurrence filter, and so among the predictions the threshold
+   already admitted, settle any mention the pass contradicts itself about.
+   Two confident predictions at **identical offsets** that differ in `kind` or
+   in `had` are the same mention asserted twice: the range alone is the
+   mention's identity, so this is the prediction-side form of the gold conflict
+   [the policy](annotation.md#conflicts) refuses. The scorer **abstains** on
+   such a mention. It is withheld from the drafts and from the suppressed set
+   alike, counted under `contradicted_mentions` and queued under that reason for
+   private review. Scores never break the tie, because a window that missed the
+   negation context can be the confident one. Equality at the threshold admits a
+   claim here as everywhere, so a conflict exists only while **both** claims
+   meet the threshold; raising it past one of them leaves an ordinary single
+   claim. Exact duplicates agreeing on kind and occurrence are not a conflict,
+   and neither is a repeated word at two distinct offsets.
+
+   Withholding the draft, flagging the conflict for private review and blocking
+   selection is the **owner's approved rule**, recorded in
+   [the evidence log](evidence.md#decision-log). The approval covers a
+   contradicted mention and nothing else: it settles neither the accuracy
+   targets nor whether a proven false event blocks selection, both of which stay
+   open. The rule is applied in this one place so that merged window hits and
+   directly supplied predictions yield the same drafts, misses and review
+   reasons for the same evidence.
+   [`merge()`](tokenization.md#mapping-back-and-removing-duplicates) therefore
+   keeps both claims rather than resolving the conflict a second way.
 2. Match positives by exact kind and offsets within a note. A wrong kind
    adds one wrong item and misses the expected item. An omission alone
    reduces recall without adding a wrong draft.
@@ -53,7 +79,16 @@ and counted. Investigate any drops before relying on a report.
    recall is JSON `null`. Keep the supporting counts beside each ratio.
 4. Count drafts on notes with zero positives, whole-note exact matches and
    predictions the occurrence flag suppressed, separating those that sit on an
-   expected mention. Repeat the item counts over the unfiltered predictions,
+   expected mention. Three outcomes stay distinct and are never folded
+   together: a **discarded** prediction is a malformed span the reader never
+   admitted, counted under `dropped_predictions`; a **suppressed** final
+   mention is a well-formed confident prediction whose `had=false` removed a
+   draft, counted under `suppressed_by_occurrence`; a **withheld** mention is
+   one the pass contradicted itself about, counted under
+   `contradicted_mentions` and neither drafted nor suppressed. A note holding
+   one is not an exact match.
+
+   Repeat the item counts over the unfiltered predictions,
    meaning every predicted span before the occurrence and confidence filters.
    The `unfiltered_*` counts therefore include drafts the filters correctly
    removed, including a prediction that rightly asserts absence; they measure
@@ -77,17 +112,28 @@ and counted. Investigate any drops before relying on a report.
    decision stays pending, and blocking the gate is a conservative computation
    rather than a ruling.
 
-   `unresolved_mentions` and `unresolved_annotations` are therefore **outside**
-   the wrong-item partition and are reported beside it rather than within it.
-   Both still count toward `unresolved` and so toward a blocked gate. A draft on
-   an unsettled mention is pending rather than wrong, so adding it to a reason
-   total would contradict the sum above.
+   `unresolved_mentions`, `unresolved_annotations` and `contradicted_mentions`
+   are therefore **outside** the wrong-item partition and are reported beside it
+   rather than within it. All three still count toward `unresolved` and so
+   toward a blocked gate, but for different reasons: the first two because the
+   annotation decision behind them is open, the third because the owner ruled
+   that a contradicted mention blocks selection. A draft on an unsettled
+   mention is pending rather than wrong, so adding it to a reason total would
+   contradict the sum above. A
+   withheld mention produced no draft at all, so it can be no wrong item; where
+   it sits on an expected mention it still reduces recall, and `missed_items`
+   counts it, but the queue names it once under the conflict that withheld it
+   rather than twice.
 6. Queue every error once for private review: wrong items by reason, missed
-   mentions, and suppressed expected mentions under that reason rather than
-   twice. The queue names notes and offsets, so keep it out of public reports
+   mentions, suppressed expected mentions, and contradicted mentions, each under
+   that reason rather than twice. A contradicted mention is queued once under
+   its lowest-ordered competing claim; the range locates it and the reviewer
+   re-reads the clause, which is also what a kind disagreement needs.
+   The queue names notes and offsets, so keep it out of public reports
    and out of the checkout. Publish its size only.
 7. Report `gate` as `blocked` while any unresolved reason, unsettled
-   annotation or discarded malformed prediction remains, and as
+   annotation, contradicted mention or discarded malformed prediction remains,
+   and as
    `pending_ruling` when the run is otherwise clean but holds a proven wrong
    draft on the writer's own absence or another person's item. A clean run is
    `undecided`.

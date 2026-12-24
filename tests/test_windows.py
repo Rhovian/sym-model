@@ -155,29 +155,33 @@ class MappingTest(unittest.TestCase):
         self.assertEqual(locate(pane, 0, pane.end - pane.start, body), (0, 31))
         self.assertEqual(body[0:31], "I made tea. I skipped the toast")
 
-    def test_repeats_stay_distinct_and_an_occurrence_claim_outranks_score(self) -> None:
+    def test_repeats_stay_distinct_and_a_contradiction_survives_merging(self) -> None:
         tea = Span("drink", 45, 48)
-        merged = merge(
-            [
-                Prediction(Span("drink", 7, 10), True, 0.9),
-                Prediction(tea, True, 0.72),
-                Prediction(tea, True, 0.81),
-                # A window that missed the negation is the confident one. The
-                # present hit must not be dropped before the protocol filters.
-                Prediction(tea, False, 0.93),
-                Prediction(Span("drink", 44, 48), True, 0.99),
-                Prediction(Span("food", 7, 10), True, 0.5),
-            ]
-        )
-        self.assertEqual(
-            [(p.span.kind, p.span.start, p.span.end, p.had, p.score) for p in merged],
-            [
-                ("drink", 7, 10, True, 0.9),
-                ("food", 7, 10, True, 0.5),
-                ("drink", 44, 48, True, 0.99),
-                ("drink", 45, 48, True, 0.81),
-            ],
-        )
+        hits = [
+            Prediction(Span("drink", 7, 10), True, 0.9),
+            Prediction(tea, True, 0.72),
+            Prediction(tea, True, 0.81),
+            # A window that missed the negation is the confident one. Merging
+            # settles neither claim: dropping either would make this note score
+            # differently from the same hits supplied straight to the scorer.
+            Prediction(tea, False, 0.93),
+            Prediction(Span("drink", 44, 48), True, 0.99),
+            Prediction(Span("food", 7, 10), True, 0.5),
+        ]
+        expected = [
+            ("drink", 7, 10, True, 0.9),
+            ("food", 7, 10, True, 0.5),
+            ("drink", 44, 48, True, 0.99),
+            ("drink", 45, 48, True, 0.81),
+            ("drink", 45, 48, False, 0.93),
+        ]
+        for order in (hits, hits[::-1]):
+            with self.subTest(reversed=order is not hits):
+                merged = merge(order)
+                self.assertEqual(
+                    [(p.span.kind, p.span.start, p.span.end, p.had, p.score) for p in merged],
+                    expected,
+                )
 
 
 class FixtureTest(unittest.TestCase):

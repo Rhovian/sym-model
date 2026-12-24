@@ -136,7 +136,8 @@
       "merged": [
         {"kind": "drink", "start": 7, "end": 10, "had": true, "score": 0.9},
         {"kind": "food", "start": 26, "end": 31, "had": false, "score": 0.4},
-        {"kind": "drink", "start": 45, "end": 48, "had": true, "score": 0.81}
+        {"kind": "drink", "start": 45, "end": 48, "had": true, "score": 0.81},
+        {"kind": "drink", "start": 45, "end": 48, "had": false, "score": 0.93}
       ]
     }
   ]

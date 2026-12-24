@@ -3,7 +3,16 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from .records import Claim, Note, Prediction, RecordError, Span, disjoint, overlapping
+from .records import (
+    Claim,
+    Note,
+    Prediction,
+    RecordError,
+    Span,
+    contradictions,
+    disjoint,
+    overlapping,
+)
 
 type Metrics = dict[str, float | int | str | None]
 
@@ -15,9 +24,13 @@ UNRESOLVED = ("unresolved_overlaps", "unresolved_unlabeled")
 # having reached them. A draft on another person's item is counted apart rather
 # than folded into it.
 REASONS = ("false_events", "wrong_kinds", "wrong_subjects", *UNRESOLVED)
-# Outside that partition, because neither is a wrong item. An unsettled claim and
-# a draft sitting on one are pending, and block the gate without counting as errors.
-PENDING = ("unresolved_mentions", "unresolved_annotations")
+# Outside that partition, because none of these is a wrong item. An unsettled
+# claim, a draft sitting on one, and a mention two confident predictions
+# contradict each other about all block the gate without counting as errors.
+# The first two are pending because no approved policy settles them; the third
+# blocks by the owner's ruling on a contradicted mention. Each is also a review
+# reason, so the queue entry and the published count carry one name.
+PENDING = ("unresolved_mentions", "unresolved_annotations", "contradicted_mentions")
 # Which question an unsettled claim leaves open, for the private review queue.
 OPEN_CLAIMS = {True: "unknown_subject", False: "writer_uncertainty"}
 
@@ -95,8 +108,14 @@ def evaluate(
         # wrong-item count and diagnostic and is reported as unresolved instead.
         pending = {span.range for _, span in unsettled}
         confident = [p for p in predictions[key] if p.score >= threshold]
-        drafts = {p.span for p in confident if p.had}
-        hidden = {p.span for p in confident if not p.had}  # removed by the occurrence flag
+        # One mention, two confident claims. Withheld from drafting and from
+        # suppression alike, queued, and blocking selection: the owner's rule for
+        # this case, in [the evidence log](../docs/evidence.md#decision-log).
+        # Resolved here alone, so both prediction paths report the same numbers.
+        conflicted = contradictions(confident)
+        settled = [p for p in confident if p.span.range not in conflicted]
+        drafts = {p.span for p in settled if p.had}
+        hidden = {p.span for p in settled if not p.had}  # removed by the occurrence flag
         unfiltered = {p.span for p in predictions[key]}
         undecided = {span for span in drafts if span.range in pending}
         errors, missed = drafts - expected - undecided, expected - drafts
@@ -107,7 +126,7 @@ def evaluate(
         counts["wrong_notes"] += bool(errors)
         # A note holding an open claim is not an exact match either, because it
         # is not yet known what a correct output on it would be.
-        counts["exact_notes"] += not errors and not missed and not unsettled
+        counts["exact_notes"] += not errors and not missed and not unsettled and not conflicted
         counts["suppressed_by_occurrence"] += len(hidden)
         counts["unfiltered_found"] += len(expected & unfiltered)
         raw_errors = {span for span in unfiltered - expected if span.range not in pending}
@@ -122,8 +141,15 @@ def evaluate(
         # One entry per error. A suppressed mention is queued under that reason, not twice.
         errs = [(_reason(span, index), span) for span in errors]
         errs += [("suppressed_expected_mentions", span) for span in hidden & expected]
-        errs += [("missed_mentions", span) for span in missed - hidden]
+        # An expected mention still counts as missed, but is queued under the
+        # conflict that withheld it rather than as a plain omission.
+        errs += [
+            ("missed_mentions", span) for span in missed - hidden if span.range not in conflicted
+        ]
         errs += [("unresolved_mentions", span) for span in undecided]
+        # One entry per contradicted mention: the range locates it and the
+        # reviewer re-reads the clause, which is what a kind disagreement needs.
+        errs += [("contradicted_mentions", span) for span in conflicted.values()]
         errs += unsettled
         counts["unresolved_annotations"] += len(unsettled)
         for reason, span in sorted(errs, key=lambda item: _order(item[1])):

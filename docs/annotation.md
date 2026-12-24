@@ -315,6 +315,23 @@ Repetition is not a conflict. `I planned tea, skipped it, then had tea` carries
 two disjoint `drink` mentions with opposite flags, and that is exactly the
 case this policy exists to express.
 
+### A model's own pass
+
+An extractor can emit the same two rows gold may not. Two windows read one note
+and one may miss the negation, so the pass can assert a mention present and
+absent at once, or under two kinds. That is not refused — refusing it would
+discard the evidence — and it is not ranked either, because the confident window
+is as likely to be the one that missed the context. The scorer **abstains**: it
+drafts nothing for that mention, suppresses nothing for it, counts it under
+`contradicted_mentions` and queues it for private review under the same name.
+[The protocol](protocol.md#metrics) fixes that as the one place the conflict is
+settled, so merged window hits and directly supplied predictions report the same
+drafts, misses and reasons. Withholding the draft, flagging the conflict and
+blocking selection is the owner's approved rule for this case, recorded in
+[the evidence log](evidence.md#decision-log). It approves nothing beyond a
+contradicted mention: how a *pending claim* should affect eligibility and recall
+is still [open](#open-questions-for-the-owner).
+
 Rejection is reported as `line N, spans[i]: overlapping mention`. Diagnostics
 name the line and the span index only — never the note text or the offsets of
 the writer's words.
