@@ -28,7 +28,7 @@ HEDGED, UNKNOWN, NOT_MINE = Claim(assertion="uncertain"), Claim("unknown"), Clai
 
 
 #: One stage's published counts, any of which may be null where unavailable.
-type Flow = tuple[object, ...]
+type Flow = tuple[int | None, ...]
 
 
 def rows(scores: Scores) -> list[dict[str, object]]:
@@ -37,9 +37,19 @@ def rows(scores: Scores) -> list[dict[str, object]]:
     return [row for row in stages if isinstance(row, dict)]
 
 
+def _count(value: object) -> int | None:
+    """One published count: a whole number, or null where the stage has none.
+
+    Anything else is a defect in the report, so it is named here rather than
+    coerced or skipped, which would let a stage publish `"1"` unnoticed.
+    """
+    assert value is None or (isinstance(value, int) and not isinstance(value, bool)), value
+    return value
+
+
 def flow(scores: Scores) -> dict[str, Flow]:
     """Each stage's counts in the published order, keyed by stage name."""
-    return {str(row["stage"]): tuple(row[name] for name in FLOW) for row in rows(scores)}
+    return {str(row["stage"]): tuple(_count(row[name]) for name in FLOW) for row in rows(scores)}
 
 
 def _text(value: float | int | str | None) -> str:
@@ -405,6 +415,12 @@ class EvaluationTest(unittest.TestCase):
         for stage in ("observations", "context", "kinds"):
             with self.subTest(stage=stage):
                 self.assertEqual(prefiltered[stage], (None,) * len(FLOW))
+        # A null count is absent evidence; anything else is a defect the helper
+        # names rather than coerces or skips.
+        for bad in ("1", 0.5, True):
+            row = {"stage": "confidence", **dict.fromkeys(FLOW, bad)}
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                flow(Scores({}, {"stages": [row]}, ()))
         raw = evaluate(PRESENT, drafts(TEA), 0.5, stage="raw")
         self.assertEqual(flow(raw)["observations"], (None, 1, None, None, None))
         # The rules run on a raw pass and remove nothing from this one.
