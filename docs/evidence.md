@@ -609,9 +609,10 @@ and those being checked for shape alone. Mechanics and counters are in
 [evidence by run type](protocol.md#evidence-by-run-type). Final draft quality is
 still what `metrics` reports and still the basis for selection.
 
-**Measured** · Base revision `e4f5517` with uncommitted changes, so every run
-records a null source revision and a decision run refuses by design. Python
-3.14.11, macOS Darwin 25.6.0 `arm64`, `uv run --locked`, no ML extra. Lexicon
+**Measured** · Based on `b606817` with uncommitted review fixes, so every run
+below records a null source revision and a decision run refuses on that ground
+alone. Python 3.14.11, macOS Darwin 25.6.0 `arm64`, `uv run --locked`, no ML
+extra. Lexicon
 version 0.1.0, 16 terms. Inputs: nine invented notes,
 [`examples/baseline.jsonl`](../examples/baseline.jsonl), SHA-256 `519a7dc7…`,
 covering a delayed occurrence, a correction, another person, a pet, a quoted
@@ -647,26 +648,41 @@ the cost of the first. `--replay` measures the ablation instead of inferring it:
 5 of 7 found with 8 wrong items and 5 wrong notes after `occurrence`, 4 of 7
 with 1 wrong item after `context`, 4 of 7 with none after `kinds`, no expected
 output changing between cuts.
-One sidecar per report path carries that path's real bound digests and reaches a
-decision record with nothing invented: the
-[baseline](../examples/baseline-lineage.json) has no model, tokenizer or
-training evidence, the [raw](../examples/raw-lineage.json) pass no upstream
-filter digest, and the [filtered](../examples/lineage.json) pass no local rule
-identity.
+One sidecar per report path reaches a decision record carrying only the evidence
+its own run has. Computed and bound in each: the input and output digests, plus
+one rule identity per step that ran — all five in the
+[baseline](../examples/baseline-lineage.json), `context` and `kinds` in the
+[raw](../examples/raw-lineage.json) pass, neither in the
+[filtered](../examples/lineage.json) pass, which declares `filters.context` and
+`filters.kinds` instead and is checked on their shape alone. Invented
+placeholders, in the two **trained** sidecars only: the checkpoint, tokenizer,
+configuration and training digests, the epoch history, the training command,
+`data_manifest.sha256`, and the filtered pass's export, quantization and
+upstream filter digests. The baseline sidecar holds no placeholder. Each marks
+the evidence its run type has none of inapplicable rather than filling it in.
 
-**Checks** · Eleven test modules by name, 71 run, 69 passed, 2 skipped: the ML
-word splitter, and the clean-checkout decision run, which an uncommitted tree
-cannot exercise. Formatting, lint, typing, the full suite and the CPU smoke
-check run in CI on push.
+**Checks** · Each of the three paths was run with its sidecar and printed
+`missing: ['source_revision']`, `conflicts: []`, and exactly the rule identities
+its run executed. `source_revision` is the only gap, and it is the uncommitted
+tree rather than the evidence: at `b606817`, before these fixes, the same three
+commands under `--mode decision` on a clean checkout each printed that revision,
+`missing: []`, `conflicts: []` and compared `reproduced: true` against a repeat
+run. Those fixes moved the rule digests, so all three sidecars were regenerated
+and the clean-commit decision runs are re-recorded on the next commit rather
+than carried over. Formatting, lint, typing, the test suite and the CPU smoke
+check run in CI on push and are not restated here.
 
-**Compatibility** · Existing final results hold on unchanged prefiltered inputs:
-`--stage filtered`, the default, is unaffected by the rules now being
-implemented. A `--stage raw` run now executes the real context and kind rules,
-and its drafts can change. Every metric other than the four `unfiltered_*`
-fields keeps its name, meaning and value. The rule digests moved, so sidecars
-recorded before this revision are invalid by design; a recorded *report* stays
-comparable, including across a lexicon version, which `changed` names as
-`lineage.rules.version` rather than refusing.
+**Compatibility** · A run scored `--stage filtered`, the default, is unaffected
+by the rules now being implemented, so an existing prefiltered result holds on
+unchanged inputs. A `--stage raw` run now executes the real context and kind
+rules, so its drafts and every count derived from them can change; its earlier
+numbers do not carry over. Every metric other than the four `unfiltered_*`
+fields keeps its name and meaning. The rule digests moved, so a sidecar recorded
+before this revision is invalid by design. A saved schema 4 record stays
+readable as itself but is not compared: `python -m sym_model lineage` refuses a
+pair unless both are schema 5, so an earlier result has to be rescored at this
+revision. Within schema 5 a report stays comparable across a lexicon version,
+which `changed` names as `lineage.rules.version` rather than refusing.
 
 **Gaps** · With 16 invented terms and a handful of invented cue phrases, these
 numbers are a property of these nine fixtures and claim no coverage of real

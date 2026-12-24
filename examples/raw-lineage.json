@@ -1,5 +1,5 @@
 {
-  "_comment": "Invented provenance for the fixture decision run of a trained candidate scored on its raw predictions, so the scorer applied the context and kind rules itself. Digests under checkpoint, tokenizer, configuration, training, export and quantization are placeholders; data_manifest.notes, outputs.predictions and every rules digest are real and bound to examples/notes.jsonl, examples/predictions.jsonl and the code and tables that actually ran. No upstream filtering ran, so filters.context and filters.kinds are absent rather than declared, and the model did the observing, so there is no local matcher or lexicon identity. Keep a real sidecar in private storage.",
+  "_comment": "Invented provenance for the fixture decision run of a trained candidate scored on its raw predictions, so the scorer applied the context and kind rules itself. Invented placeholders: the checkpoint, tokenizer, configuration and training digests, the epoch history, the training command and data_manifest.sha256. Computed and bound to the real inputs: data_manifest.notes over examples/notes.jsonl, outputs.predictions over examples/predictions.jsonl, and every rules digest over the code and tables that actually ran. No upstream filtering ran, so filters.context and filters.kinds are absent rather than declared; the model did the observing, so there is no local matcher or lexicon identity; and this run is native, so it declares no export or quantization. Keep a real sidecar in private storage.",
   "checkpoint": {
     "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
     "step": 1200,
@@ -54,9 +54,9 @@
   },
   "rules": {
     "label_schema": "60ae2a2d41744d3846d4392f65671db9851e3d9fd315b1029f328964fd91fd40",
-    "rule_set": "0a950997e995707b9c62a78cac621f602756e9f5b99d92e32b280d8550976430",
-    "context": "80c7a864259a0964b2d5d41e2e7a30d2e8ac0681a8825c87ee7ad16ccb1022bb",
-    "kinds": "b0e2d4e10c8f0aeef9f797b2d80a07eff2622e1d1a4ae084b408a81a587f57cc"
+    "rule_set": "d0952f31229abb2bdc0a5478a07aaef3da41fb7a422fb0b175c9aab90502c384",
+    "context": "92f94f6e88a4a58dea6d79898ea6f5b3b963c3fd6941937bd81e5fa8c12bf2ac",
+    "kinds": "7f39001f48f432915772962e1500a5418635a7305686f7b4ea0bda72043a0f3f"
   },
   "hardware": {
     "device": "cpu",
@@ -76,14 +76,5 @@
   ],
   "outputs": {
     "predictions": "658da9959d229deeca26de3288f6fc735c30309a5b79033bfb28cb91a7366118"
-  },
-  "export": {
-    "runtime": "onnxruntime 1.28.0",
-    "opset": 20,
-    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
-  },
-  "quantization": {
-    "method": "dynamic int8",
-    "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
   }
 }

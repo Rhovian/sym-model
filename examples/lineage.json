@@ -1,5 +1,5 @@
 {
-  "_comment": "Invented provenance for the fixture decision run of a trained candidate whose predictions were already filtered upstream. Digests under checkpoint, tokenizer, configuration, training, export, quantization and filters.context/filters.kinds are placeholders; the last two are producer declarations about filtering this scorer never saw, checked for shape and never compared with a local identity. data_manifest.notes, outputs.predictions and the two rules digests are real and bound to examples/notes.jsonl, examples/predictions.jsonl and the reader, policy and evaluator sources. This run executed no matcher, lexicon or rule stage here, so it declares no identity for one. Keep a real sidecar in private storage.",
+  "_comment": "Invented provenance for the fixture decision run of a trained candidate whose predictions were already filtered upstream. Invented placeholders: the checkpoint, tokenizer, configuration, training, export and quantization digests, the epoch history, the training command, data_manifest.sha256, and filters.context/filters.kinds. Those last two are producer declarations about filtering this scorer never ran, checked for shape and never compared with a local identity. Computed and bound to the real inputs: data_manifest.notes over examples/notes.jsonl, outputs.predictions over examples/predictions.jsonl, and rules.label_schema and rules.rule_set over the policy and reader sources. This run executed no matcher, lexicon or rule stage here, so it declares no identity for one. Keep a real sidecar in private storage.",
   "checkpoint": {
     "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
     "step": 1200,
@@ -56,7 +56,7 @@
   },
   "rules": {
     "label_schema": "60ae2a2d41744d3846d4392f65671db9851e3d9fd315b1029f328964fd91fd40",
-    "rule_set": "0a950997e995707b9c62a78cac621f602756e9f5b99d92e32b280d8550976430"
+    "rule_set": "d0952f31229abb2bdc0a5478a07aaef3da41fb7a422fb0b175c9aab90502c384"
   },
   "hardware": {
     "device": "cpu",

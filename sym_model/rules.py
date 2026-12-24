@@ -63,50 +63,50 @@ _CLAUSE = re.compile(r"[.,;:!?\n]")
 
 
 def _cues(terms: Iterable[str]) -> re.Pattern[str]:
-    """Match any cue on word boundaries, so `skip` never fires inside `skipper`."""
+    """Match any cue on word boundaries, so `skip` never fires inside `skipper`.
+
+    Case-insensitive against the original text, never a lowercased copy, which is
+    not length-preserving and would shift every offset taken from it.
+    """
     longest = "|".join(sorted(terms, key=len, reverse=True))
-    return re.compile(rf"(?<!\w)(?:{longest})(?!\w)")
+    return re.compile(rf"(?<!\w)(?:{longest})(?!\w)", re.IGNORECASE)
 
 
 _ABSENCE, _DELAY, _SUBJECT = _cues(ABSENCE_CUES), _cues(DELAY_CUES), _cues(SUBJECT_CUES)
 _CORRECTION, _OBJECTS = _cues(CORRECTION_CUES), _cues(OBJECT_PHRASES)
+#: Longest first, so ordered alternation prefers `headache` over `ache`, and one
+#: group each, so a match names its term without case-mapping the matched text.
+_TERMS = tuple(sorted(LEXICON, key=len, reverse=True))
+_MATCH = re.compile("|".join(f"({re.escape(term)})" for term in _TERMS), re.IGNORECASE)
 
 
 def observe(text: str) -> tuple[list[Prediction], int]:
     """Every lexicon term in one note, by offsets, beside the abstention count.
 
-    Matching is case-insensitive on word boundaries, so the match is a whole
-    mention in the original coordinates and never half a word. Overlapping
-    matches resolve to the longest, ties to the lowest kind, which keeps one
-    claim per mention and keeps the result independent of dictionary order.
-    A term the lexicon gives more than one kind is abstained on instead.
+    Case-insensitive over the original text, so every offset names the character
+    it was found at; ordered alternation and non-overlapping `finditer` give
+    longest-match-wins, so `headache` beats the `ache` inside it. Both edges use
+    `records.word`, the reader's own definition, which counts a combining mark
+    as part of a word: `tea` inside `Teaching` is no mention. A term with more
+    than one kind is abstained on and consumes its mention in doing so.
 
     Every claim is positive: a dictionary observes a word, not an absence. The
-    context rules below are what withhold one the note contradicts.
+    context rules below withhold one the note contradicts.
     """
-    lowered = text.lower()
-    found: list[tuple[int, int, str, float]] = []
-    abstained = 0
-    for term, (kinds, score) in LEXICON.items():
-        start = lowered.find(term)
-        while start != -1:
-            end = start + len(term)
-            edged = not (start and word(text[start - 1])) and not (
-                end < len(text) and word(text[end])
-            )
-            if edged and len(kinds) > 1:
-                abstained += 1
-            elif edged:
-                found.append((start, end, kinds[0], score))
-            start = lowered.find(term, start + 1)
     claims: list[Prediction] = []
-    taken: list[tuple[int, int]] = []
-    for start, end, kind, score in sorted(found, key=lambda hit: (hit[0], -hit[1], hit[2])):
-        if any(start < right and left < end for left, right in taken):
+    abstained = 0
+    for found in _MATCH.finditer(text):
+        start, end = found.span()
+        before, after = start and word(text[start - 1]), end < len(text) and word(text[end])
+        if before or after:
             continue
-        taken.append((start, end))
-        claims.append(Prediction(Span(kind, start, end), True, score))
-    return sorted(claims, key=lambda claim: claim.span.range), abstained
+        assert found.lastindex is not None
+        kinds, score = LEXICON[_TERMS[found.lastindex - 1]]
+        if len(kinds) > 1:
+            abstained += 1
+        else:
+            claims.append(Prediction(Span(kinds[0], start, end), True, score))
+    return claims, abstained
 
 
 def _clauses(text: str) -> list[tuple[int, int]]:
@@ -142,12 +142,12 @@ def context(text: str, claims: Iterable[Prediction]) -> list[Prediction]:
     corrections = {
         index: {claim.span.kind for claim, where in placed if where == index}
         for index, (left, right) in enumerate(bounds)
-        if _CORRECTION.search(text[left:right].lower())
+        if _CORRECTION.search(text[left:right])
     }
     kept: list[Prediction] = []
     for claim, index in placed:
         left, right = bounds[index]
-        clause = text[left:right].lower()
+        clause = text[left:right]
         # An odd number of quote marks before the mention puts it inside a quote.
         if text.count('"', 0, claim.span.start) % 2:
             continue
@@ -167,7 +167,7 @@ def kinds(text: str, claims: Iterable[Prediction]) -> list[Prediction]:
     removes the claim rather than relabelling it: nothing here knows what the
     writer meant instead.
     """
-    objects = [(found.start(), found.end()) for found in _OBJECTS.finditer(text.lower())]
+    objects = [found.span() for found in _OBJECTS.finditer(text)]
 
     def inside(claim: Prediction) -> bool:
         span = claim.span

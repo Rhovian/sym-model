@@ -232,6 +232,9 @@ def _accounting(
         "stages": stages,
         # What the dictionary itself covered, where the dictionary is what ran.
         "matching": matching,
+        # Filled in by a caller that replays the same predictions stage by stage.
+        # Declared here so the whole published shape has one definition.
+        "replay": None,
         # Understanding rather than draft quality, and only where the supplied
         # predictions are the observations themselves.
         "understanding": {
@@ -299,7 +302,9 @@ def evaluate(
         # suppression alike, queued, and blocking selection: the owner's rule for
         # this case, in [the evidence log](../docs/evidence.md#decision-log).
         # Resolved here alone, so both prediction paths report the same numbers.
-        conflicted = contradictions(confident)
+        # Withheld only where the stage ran, so a replay that stops short of it
+        # does not report a count for a stage it never reached.
+        conflicted = contradictions(confident) if "conflicts" in applied else {}
         settled = [p for p in confident if p.span.range not in conflicted]
         positive = [p for p in settled if p.had]
         # Each stage on what the stage before it left standing. The project's own

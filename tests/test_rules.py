@@ -19,6 +19,13 @@ CASES: tuple[tuple[str, str, tuple[str, ...], int], ...] = (
     ("a correction spares another kind", "Tea. Actually soup.", ("drink Tea", "food soup"), 0),
     ("an object is not an event", "The tea towel, then ibuprofen.", ("medication ibuprofen",), 0),
     ("a note with nothing in the lexicon", "Quiet day.", (), 0),
+    # A term inside a longer word is not a mention, which the overlap pass alone
+    # would not catch: nothing here is nested inside a kept match.
+    ("a term inside a longer word", "Teaching all day.", (), 0),
+    # Lowercasing is not length-preserving, so an offset taken from a lowered
+    # copy names a different character. U+0130 lowercases to two code points.
+    ("an offset survives an expanding lowercase", "\u0130 tea.", ("drink tea",), 0),
+    ("and the object rule still sees it", "\u0130 tea towel.", (), 0),
     # Longest match wins, so the `ache` inside `headache` is not a second
     # mention, and a term with two kinds is abstained on rather than guessed.
     ("the longest match wins", "A headache, then ginger.", ("symptom headache",), 1),
@@ -37,7 +44,9 @@ class RulesTest(unittest.TestCase):
                 )
                 self.assertEqual(abstained, abstentions)
                 # Every match is a whole mention the lexicon knows, scored by it,
-                # and asserted present: the rules remove, they never relabel.
+                # and asserted present: the rules remove, they never relabel. The
+                # lookup is also the offset check — a span taken from a lowered
+                # copy slices something the lexicon does not hold.
                 for claim in claims:
                     body = text[claim.span.start : claim.span.end].lower()
                     self.assertEqual(LEXICON[body][1], claim.score)

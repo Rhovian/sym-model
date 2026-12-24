@@ -64,7 +64,6 @@ BUILDS = ("native", "onnx-fp32", "onnx-int8")
 # Other run types are added by the experiments that produce them, not ahead of
 # them: an untuned reference belongs to
 # [issue 4](https://github.com/Rhovian/sym-model/issues/4).
-RUN_TYPES = ("rules", "trained")
 EVIDENCE_VERSION = 1
 # The filters this scorer applies itself, in the order the accounting records
 # them. The context and kind rules run after these, from `sym_model.rules`, and
@@ -134,6 +133,8 @@ LOCAL_RULES: dict[tuple[str, str], tuple[str, ...]] = {
     ("trained", "raw"): ("context", "kinds"),
     ("trained", "filtered"): (),
 }
+#: Every run type the table above defines, so the two cannot drift apart.
+RUN_TYPES = tuple(dict.fromkeys(run_type for run_type, _ in LOCAL_RULES))
 #: What a producer declares about filtering the scorer never saw. Required of an
 #: already filtered pass, which cannot otherwise say which filtering produced its
 #: numbers, and inapplicable to a pass whose rule stages ran here.
@@ -304,7 +305,9 @@ def _expected(run_type: str, stage: str, build: str) -> tuple[tuple[str, ...], t
         *BUILD_SHAPES.get(build, {}),
     )
     permitted = {*required, *OPTIONAL[run_type]}
-    return required, tuple(p for p in _shapes(build) if p not in permitted)
+    # Over every path any run can declare, not only this build's: an export
+    # digest is as fabricated on a native run as a checkpoint is on a baseline.
+    return required, tuple(p for p in (*SHAPES, *_BUILD_PATHS) if p not in permitted)
 
 
 def at(run: object, path: str) -> object:
@@ -398,18 +401,11 @@ def conflicts(
     so only the explicit sentinel may stand at such a path.
     """
     shapes, (_, barred) = _shapes(build), _expected(run_type, stage, build)
-    stated = tuple(
-        f"run.{path}"
-        for path in barred
-        if at(run, path) not in (None, INAPPLICABLE) and path in shapes
-    )
+    stated = tuple(f"run.{path}" for path in barred if at(run, path) not in (None, INAPPLICABLE))
     return stated + tuple(
         f"run.{path}"
         for path, expected in bindings.items()
-        if path in shapes
-        and path not in barred
-        and _valid(shapes[path], value := at(run, path))
-        and value != expected
+        if path not in barred and _valid(shapes[path], value := at(run, path)) and value != expected
     )
 
 

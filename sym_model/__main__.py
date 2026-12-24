@@ -157,8 +157,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         predictions, dropped = read_predictions(outputs, notes)
         stage, matching = args.stage, None
         build, run_type = args.build, "trained"
-    name = getattr(args, "candidate", "rules")
-    candidate = CANDIDATES.get(name)
+    candidate = CANDIDATES.get(args.candidate)
     revision = source_revision()
     supplied = read_lineage(args.lineage)
     # The lock pairs each model revision with its tokenizer revision, so both
@@ -251,7 +250,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         "platform": platform.system(),
         "machine": platform.machine(),
         "project_seed": SEED,
-        "candidate": name,
+        "candidate": args.candidate,
         "base_revision": candidate["revision"] if candidate else None,
         "threshold": args.threshold,
         "sha256": {
@@ -291,6 +290,8 @@ def main() -> None:
     score.add_argument("--build", choices=BUILDS, default="native", help="what ran inference")
     rules = commands.add_parser("baseline", help="run the deterministic rules baseline")
     rules.add_argument("notes", type=Path)
+    # The dictionary is the candidate, so there is nothing to choose.
+    rules.set_defaults(candidate="rules")
     for scored in (score, rules):
         scored.add_argument("--threshold", type=float, required=True)
         scored.add_argument("--mode", choices=MODES, default="exploratory")

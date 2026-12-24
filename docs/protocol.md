@@ -292,12 +292,17 @@ declaration, and its run type is `rules`, with no flag to say otherwise. The
 schema and of any model revision, and every term and cue in it is invented for
 this public project. No dictionary is ever derived from a sealed input.
 
-The matcher is case-insensitive, matches on word boundaries only, and resolves
-overlapping matches to the longest, ties to the lowest kind, so one mention
-yields one claim whatever order the dictionary is in. A term the lexicon gives
-more than one kind is **abstained** on: nothing in these rules can choose
-between them, so the matcher emits nothing and `accounting.matching.abstained`
-counts the cost, which shows up as a missed item rather than a guess. Every
+The matcher is case-insensitive **over the original text**, never a lowercased
+copy: lowering is not length-preserving, so an offset taken from one can name a
+different character in the note it came from. It prefers the longest term at a
+given position and does not overlap, so `headache` wins over the `ache` inside
+it and one mention yields one claim whatever order the dictionary is in. Both
+edges are checked with the reader's own `word` definition, which counts a
+combining mark as part of a word, so `tea` inside `Teaching` is not a mention. A
+term the lexicon gives more than one kind is **abstained** on: nothing in these
+rules can choose between them, so the matcher emits nothing, consumes the
+mention and `accounting.matching.abstained` counts the cost, which shows up as a
+missed item rather than a guess. Every
 claim it emits is positive, because a dictionary observes a word and not an
 absence; the context rules are what withhold one the note contradicts. That is
 why the `occurrence` row of a baseline run removes nothing.
@@ -324,9 +329,9 @@ On the nine invented notes in `examples/baseline.jsonl` at threshold 0.70:
 | `context` | 4 of 7 | 1 | 1 |
 | `kinds` | 4 of 7 | 0 | 0 |
 
-The dictionary alone drafts a delayed porridge, a retracted rice, another
-person's coffee, a pet's water, two items inside a quoted instruction and a tea
-towel. The context stage prevents seven of those wrong drafts and costs one real
+The dictionary alone drafts eight wrong items: a delayed porridge, a retracted
+rice and the separate later mention of that rice, another person's coffee, a
+pet's water, two items inside a quoted instruction, and a tea towel. The context stage prevents seven of those wrong drafts and costs one real
 item, a tea the writer did have in a clause that also says they skipped
 breakfast. The kind stage removes the tea towel. The threshold costs one further
 real item, a vague `ache` the lexicon is only 0.60 confident in, and the matcher

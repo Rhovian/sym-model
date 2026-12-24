@@ -8,11 +8,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from sym_model.evaluation import FILTERS, FLOW, OBSERVED
+from sym_model.evaluation import FLOW, OBSERVED
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ("examples/notes.jsonl", "examples/predictions.jsonl")
 BASELINE = "examples/baseline.jsonl"
+#: What a baseline publishes under `lineage.rules`, in order.
+BASELINE_STEPS = ("version", "matcher", "lexicon", "context", "kinds")
+SCORE = ("evaluate", *EXAMPLES, "--threshold", "0.70", "--candidate", "fixture")
 #: Every report path, with the invented sidecar that completes its evidence and
 #: the rule identities that run of that shape executes in this checkout.
 RUNS = (
@@ -20,17 +23,19 @@ RUNS = (
         "rules",
         ("baseline", BASELINE, "--threshold", "0.70"),
         "examples/baseline-lineage.json",
-        ("version", "matcher", "lexicon", "context", "kinds"),
+        BASELINE_STEPS,
     ),
     (
         "raw trained",
-        ("evaluate", *EXAMPLES, "--threshold", "0.70", "--candidate", "fixture", "--stage", "raw"),
+        (*SCORE, "--stage", "raw"),
         "examples/raw-lineage.json",
         ("context", "kinds"),
     ),
     (
         "filtered trained",
-        ("evaluate", *EXAMPLES, "--threshold", "0.70", "--candidate", "fixture"),
+        # The converted-build fixture, so its export and quantization evidence
+        # is required here and a conflict on any build without them.
+        (*SCORE, "--build", "onnx-int8"),
         "examples/lineage.json",
         (),
     ),
@@ -160,10 +165,9 @@ class CommandTest(unittest.TestCase):
         # Defect: a pass a context or kind filter already pruned scored as
         # though this run's rules had done the work, which would report filter
         # rows and observation grades for a step the scorer never saw.
+        # The per-stage null counts are asserted in the scorer's own tests; what
+        # this one covers is the report the CLI actually writes.
         report: dict[str, Any] = json.loads(score(*EXAMPLES, "0.70", cwd=ROOT).stdout)
-        rows = {row["stage"]: row for row in report["accounting"]["stages"]}
-        unseen = ("observations", *FILTERS)
-        self.assertEqual({rows[name]["evidence"] for name in unseen}, {"unavailable"})
         self.assertIsNone(report["accounting"]["understanding"])
         self.assertIsNone(report["accounting"]["matching"])
         # The build decides the required provenance; the stage does not.
