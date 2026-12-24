@@ -329,6 +329,120 @@ tokenizer are all open and belong to the owner. The tie case is synthetic. An
 unreachable endpoint shows the check completes from the cache; it does not show
 that nothing was attempted.
 
+### 2026-12-24 · Both adapters run from original text to a CPU graph
+
+**Status and scope** · Offline adapter evidence for
+[issue 22](https://github.com/Rhovian/sym-model/issues/22). Every model was
+built from a cached configuration at the revision [the lock](../models.lock.toml)
+pins, with **weights generated under the project seed**. That fixes the
+architecture, the tensor shapes, the operators, the score computation and the
+decoding; it fixes nothing about extraction quality, recall or pretrained
+parity. No candidate was scored, ranked, admitted or displaced, the roster and
+the lock are unchanged, no checkpoint was downloaded and every note is invented.
+The full contract is [the adapter page](adapters.md).
+
+**Provenance** · Branch `22-offline-cpu-adapters` on base revision `aed2542`,
+measured from the working tree of this change rather than from a commit, on
+macOS Darwin 25.6.0 `arm64` with
+Python 3.14.11, torch 2.16.0, transformers 5.27.1, gliner2 2.2.0 and ONNX
+Runtime 1.28.0, CPU only, opset 18, `dynamo=True`. One fresh process per
+candidate and per mode, so a peak is attributable rather than inherited. Every
+command ran with `HF_ENDPOINT=http://127.0.0.1:1`. Commands and the aggregate
+JSON are in the worker report; the per-candidate reports live in the ignored
+`runs/` directory.
+
+**Measured** · Five candidates, seven invented notes, two budgets each: the
+revision's own measured budget and a small one, so one sweep covers a single
+window, overlapping windows and the oversize-sentence cut. On every case the
+exported CPU graph decoded the same claims as the native model, with no label
+and no kind dropped on either family.
+
+| Candidate | Family | Budget | Windows | Claims identical | Max score apart | Max tensor apart |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| fastino/gliner2-multi-v1 | span | 423 | 41 | yes | 3.6e-07 | 6.4e-06 |
+| fastino/gliner2-base-v1 | span | 441 | 32 | yes | 3.0e-07 | 7.5e-06 |
+| answerdotai/ModernBERT-base | tagger | 8,190 | 29 | yes | 5.7e-07 | 3.1e-06 |
+| jhu-clsp/ettin-encoder-150m | tagger | 7,997 | 29 | yes | 8.6e-07 | 3.3e-06 |
+| microsoft/deberta-v3-base | tagger | 510 | 31 | yes | 5.4e-07 | 3.3e-06 |
+
+The real GLiNER2 schema costs 71 tokens on `gliner2-base-v1` and 89 on
+`gliner2-multi-v1` against the contract's ten-token placeholder, and the
+tokenizer adds no special tokens at all on that path, so the note budgets are
+441 and 423 rather than 500. A supplied set of descriptions about a third longer
+moved them to 418 and 393. The span grid cannot name an eleven-grid-word dish
+name at either pinned `max_width` of 8; widening to 12 reaches it. The gold
+mention is reported and left intact, and the policy is unapproved.
+
+On `gliner2-multi-v1` the auxiliary count head predicted zero in 23 of 41
+windows, and in all 42 with the longer descriptions, which in the library's own
+path returns nothing for every label in those windows. Pinning the structural
+count to one is what closes that, and the head's prediction is reported beside
+every run rather than obeyed.
+
+No hit anywhere cleared the 0.70 draft threshold, so every candidate drafted
+nothing. On generated weights that is expected and is a signal in neither
+direction. The exporter, not inference, dominates memory: it adds three to five
+gigabytes above the model, while the whole case sweep adds 77 to 268 MB in a
+native-only process. One comparison at a whole 8,192-position window reached
+about 10.5 GB and agreed to 4.1e-06, which is why the default numeric
+comparison stops at 2,048 tokens.
+
+**Representation** · Asked separately from parity, because two runtimes
+agreeing says nothing about whether a range was nameable. Over the 14 accepted
+mentions of `examples/policy.jsonl` and the 8 claims of `examples/events.jsonl`,
+against each candidate's own tokenizer boundaries or splitter words and grid
+width, **no accepted annotation was lost to a boundary or to the grid**. All
+loss is the policy loss the projections already report: the span family drops
+5 of 14 and 5 of 8, and the taggers refuse two `events.jsonl` notes whole for an
+unavailable occurrence, costing 3 mentions. Every eligible tagger range decoded
+back to itself — 14 of 14 and 5 of 5 on all three taggers, 7 of them spanning
+more than one token on ModernBERT and Ettin and 4 on DeBERTa — including a
+repeated phrase returning both ranges with opposite flags. No weights were
+loaded for this check. Zero boundary loss is a result about 22 invented
+mentions, not a guarantee: no hyphen-joined inner mention and nothing wider than
+eight grid words is among them, and screening already recorded both as lost.
+
+**Decision** · Both adapters are implemented and both agree with their exported
+CPU graph on every invented case. The decoding rules the contract named are
+settled and tested: the frozen 17-label order, a boundary token closing a
+mention, subwords inside one mention, a malformed continuation label opening one
+and being counted, the lowest token confidence as the score, an absence never
+becoming a draft, positive-only span targets, and the structural count pinned to
+one for evaluation and export. The reader's second span rule is now a shared
+predicate both adapters apply, so a decoded span that splits a word is reported
+as refused instead of being dropped silently downstream.
+
+**What this changes for #3 and #27** · The GLiNER2 schema placeholder in
+[the window contract](tokenization.md#token-budget) was wrong in both
+directions. GLiNER2 assembles its own model input, so the tokenizer adds no
+special tokens on that path at all, and the real serialized schema with
+versioned label descriptions costs far more than the ten-token placeholder. The
+two GLiNER2 note budgets in that table, and `windows_over_budget` measured
+against them, are therefore optimistic. Nothing was changed there: the release
+rules and the roster are not this issue's to move.
+
+**Review and currency** · An independent review of this change asked for ten
+code fixes, applied here: the supplied-description path is now a usage error
+rather than a traceback that would have printed a private path; the conversion
+fixture's divergence check asserts the divergence it claims instead of a count
+of distinct values; the opt-in check now asserts on every field of the
+dynamic-shape probe, including `masked_apart`; a shape mismatch reports every
+key; two probes that truncate to one length stay two probes; and a comparison
+that shared no claim reports `null` rather than a zero that reads as agreement.
+One reviewed finding does not apply: this project pins Python 3.14.11, where
+[PEP 758](https://peps.python.org/pep-0758/) accepts an unparenthesized
+`except A, B:`, so the file the review called unparseable imports. The figures
+above were re-derived after the fixes on `microsoft/deberta-v3-base` and are
+unchanged to the last digit; only the probe key names moved.
+
+**Gaps** · No pretrained weights were loaded, so nothing here is quality
+evidence. Agreement with the application team on byte, code point and UTF-16
+conversion is still outstanding and nothing here records one. Whether to widen
+the span grid, change the splitter or accept the width ceiling is unapproved,
+and so is the wording a release would ship for the label descriptions. A
+mention longer than the cut overlap can still straddle two pieces of an
+oversize sentence; the adapter counts the windows, not the mentions.
+
 ### 2026-12-22 · Predeclared the matrix and made runs traceable
 
 **Status and scope** · Fixture work for

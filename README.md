@@ -145,6 +145,21 @@ uv run --locked --extra ml python -m sym_model.smoke
 This [smoke test](CONTRIBUTING.md#local-checks) runs one training step
 and exports a miniature classifier to ONNX using random initial weights.
 
+## Run both adapters on a CPU
+
+```sh
+uv run --locked --extra ml python -m sym_model prepare
+uv run --locked --extra ml python -m sym_model.cpu
+```
+
+This builds each pinned candidate from its own cached configuration, with
+weights generated under the project seed, runs both adapter families over
+invented notes, and compares the native model with the exported CPU graph.
+It downloads no weights. See [the adapter contract](docs/adapters.md).
+
+Generated weights fix the architecture, the operators and the decoding. They
+fix nothing about whether a candidate can find a drink in a note.
+
 ## Work with us
 
 Start with [cross-split duplicate detection](https://github.com/Rhovian/sym-model/issues/1)

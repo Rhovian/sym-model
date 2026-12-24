@@ -25,7 +25,7 @@ Add evidence for other run types as those experiments come online.
 | --- | --- | --- |
 | Calibrated labels and corpus plan | [15](https://github.com/Rhovian/sym-model/issues/15), [18](https://github.com/Rhovian/sym-model/issues/18) | Independent agreement, sources, rights and split design |
 | Reproducible split freeze | [36](https://github.com/Rhovian/sym-model/issues/36), [1](https://github.com/Rhovian/sym-model/issues/1), [2](https://github.com/Rhovian/sym-model/issues/2) | Note identity and relationship coverage checked from duplicate audit through review and freeze |
-| Offline adapters | [3](https://github.com/Rhovian/sym-model/issues/3), [22](https://github.com/Rhovian/sym-model/issues/22) | Tokenizer parity, original offsets, window boundaries and decoded output |
+| Offline adapters | [3](https://github.com/Rhovian/sym-model/issues/3), [22](https://github.com/Rhovian/sym-model/issues/22) | Tokenizer parity, original offsets, window boundaries, decoded output and the native-against-graph comparison on generated weights |
 | Selection criteria | [17](https://github.com/Rhovian/sym-model/issues/17) | Owner-approved targets and no-go rule before tuning |
 
 ## From data to a release decision

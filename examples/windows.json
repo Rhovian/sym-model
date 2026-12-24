@@ -1,6 +1,7 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "coordinates": "Zero-based Python code point indices with an exclusive end, as in docs/protocol.md.",
+  "coordinate_rule": "utf16 and utf8 beside each note and each mention are the same code point range counted in UTF-16 code units and in UTF-8 bytes, so a consumer indexing either checks its own conversion instead of inferring one.",
   "token_rule": "A token is a run of non-space characters with its leading space, mimicking SentencePiece.",
   "cut_overlap": 4,
   "unreachable_rule": "Optional half-open span of code points no token reaches once both decoded edges are tightened onto word characters. Token offsets never prove coverage of the whole note.",
@@ -10,7 +11,13 @@
     "special_tokens": 2,
     "schema_tokens": 10,
     "content_budget": 500,
-    "provisional": "schema_tokens is a placeholder prompt, not GLiNER2's real schema. content_budget moves with it."
+    "provisional": "A placeholder prompt, not GLiNER2's real schema. Kept so the figure issue 3 reported stays readable; measured below.",
+    "measured": {
+      "special_tokens": 0,
+      "schema_tokens": 89,
+      "content_budget": 423,
+      "how": "The real serialized schema with versioned label descriptions. GLiNER2 converts its own token list to ids, so the tokenizer adds no CLS or SEP at all. See docs/adapters.md."
+    }
   },
   "notes": [
     {
@@ -19,12 +26,13 @@
       "text": "🌱 Tea, no Tea.",
       "code_points": 14,
       "utf16": 15,
+      "utf8": 17,
       "sentences": [
         [0, 14]
       ],
       "mentions": [
-        {"kind": "drink", "start": 2, "end": 5, "had": true, "utf16": [3, 6]},
-        {"kind": "drink", "start": 10, "end": 13, "had": false, "utf16": [11, 14]}
+        {"kind": "drink", "start": 2, "end": 5, "had": true, "utf16": [3, 6], "utf8": [5, 8]},
+        {"kind": "drink", "start": 10, "end": 13, "had": false, "utf16": [11, 14], "utf8": [13, 16]}
       ],
       "budget": 8,
       "windows": [
@@ -37,12 +45,13 @@
       "text": "I planned tea, skipped it, then had tea",
       "code_points": 39,
       "utf16": 39,
+      "utf8": 39,
       "sentences": [
         [0, 39]
       ],
       "mentions": [
-        {"kind": "drink", "start": 10, "end": 13, "had": false, "utf16": [10, 13]},
-        {"kind": "drink", "start": 36, "end": 39, "had": true, "utf16": [36, 39]}
+        {"kind": "drink", "start": 10, "end": 13, "had": false, "utf16": [10, 13], "utf8": [10, 13]},
+        {"kind": "drink", "start": 36, "end": 39, "had": true, "utf16": [36, 39], "utf8": [36, 39]}
       ],
       "budget": 8,
       "windows": [
@@ -63,12 +72,13 @@
       "text": "  I skipped green tea, then had green tea.",
       "code_points": 42,
       "utf16": 42,
+      "utf8": 42,
       "sentences": [
         [0, 42]
       ],
       "mentions": [
-        {"kind": "drink", "start": 12, "end": 21, "had": false, "utf16": [12, 21]},
-        {"kind": "drink", "start": 32, "end": 41, "had": true, "utf16": [32, 41]}
+        {"kind": "drink", "start": 12, "end": 21, "had": false, "utf16": [12, 21], "utf8": [12, 21]},
+        {"kind": "drink", "start": 32, "end": 41, "had": true, "utf16": [32, 41], "utf8": [32, 41]}
       ],
       "budget": 8,
       "windows": [
@@ -82,12 +92,13 @@
       "text": "Tea, no chest pain.",
       "code_points": 19,
       "utf16": 19,
+      "utf8": 19,
       "sentences": [
         [0, 19]
       ],
       "mentions": [
-        {"kind": "drink", "start": 0, "end": 3, "had": true, "utf16": [0, 3]},
-        {"kind": "symptom", "start": 8, "end": 18, "had": false, "utf16": [8, 18]}
+        {"kind": "drink", "start": 0, "end": 3, "had": true, "utf16": [0, 3], "utf8": [0, 3]},
+        {"kind": "symptom", "start": 8, "end": 18, "had": false, "utf16": [8, 18], "utf8": [8, 18]}
       ],
       "budget": 8,
       "windows": [
@@ -108,12 +119,13 @@
       "text": "I kept a long unpunctuated list of tea toast rice beans pears plums and more tea",
       "code_points": 80,
       "utf16": 80,
+      "utf8": 80,
       "sentences": [
         [0, 80]
       ],
       "mentions": [
-        {"kind": "drink", "start": 35, "end": 38, "had": true, "utf16": [35, 38]},
-        {"kind": "drink", "start": 77, "end": 80, "had": true, "utf16": [77, 80]}
+        {"kind": "drink", "start": 35, "end": 38, "had": true, "utf16": [35, 38], "utf8": [35, 38]},
+        {"kind": "drink", "start": 77, "end": 80, "had": true, "utf16": [77, 80], "utf8": [77, 80]}
       ],
       "budget": 6,
       "windows": [
@@ -128,6 +140,7 @@
       "text": "I made tea. I skipped the toast. I drank the tea anyway. No pain.",
       "code_points": 65,
       "utf16": 65,
+      "utf8": 65,
       "sentences": [
         [0, 12],
         [12, 33],
@@ -135,10 +148,10 @@
         [57, 65]
       ],
       "mentions": [
-        {"kind": "drink", "start": 7, "end": 10, "had": true, "utf16": [7, 10]},
-        {"kind": "food", "start": 26, "end": 31, "had": false, "utf16": [26, 31]},
-        {"kind": "drink", "start": 45, "end": 48, "had": true, "utf16": [45, 48]},
-        {"kind": "symptom", "start": 60, "end": 64, "had": false, "utf16": [60, 64]}
+        {"kind": "drink", "start": 7, "end": 10, "had": true, "utf16": [7, 10], "utf8": [7, 10]},
+        {"kind": "food", "start": 26, "end": 31, "had": false, "utf16": [26, 31], "utf8": [26, 31]},
+        {"kind": "drink", "start": 45, "end": 48, "had": true, "utf16": [45, 48], "utf8": [45, 48]},
+        {"kind": "symptom", "start": 60, "end": 64, "had": false, "utf16": [60, 64], "utf8": [60, 64]}
       ],
       "budget": 10,
       "windows": [
@@ -160,5 +173,150 @@
         {"kind": "drink", "start": 45, "end": 48, "had": false, "score": 0.93}
       ]
     }
-  ]
+  ],
+  "conversions": [
+    {
+      "id": "bmp-multibyte",
+      "why": "A three-byte BMP character is one code point and one UTF-16 unit, so UTF-8 is the only coordinate that moves.",
+      "text": "\u8336 Tea, no \u8336.",
+      "code_points": 12,
+      "utf16": 12,
+      "utf8": 16,
+      "mentions": [
+        {"kind": "drink", "start": 2, "end": 5, "utf16": [2, 5], "utf8": [4, 7]}
+      ]
+    },
+    {
+      "id": "combining",
+      "why": "Written NFD the accent is its own code point, so the drink is twelve code points wide. Nothing here is normalized.",
+      "text": "Cafe\u0301 au lait, no tea.",
+      "code_points": 22,
+      "utf16": 22,
+      "utf8": 23,
+      "mentions": [
+        {"kind": "drink", "start": 0, "end": 13, "utf16": [0, 13], "utf8": [0, 14]}
+      ]
+    }
+  ],
+  "decoder": {
+    "what_this_is": "A controlled decoder fixture. The token ids, offsets, labels and scores below are invented, not any model's output, and no measurement in docs/adapters.md comes from them. They fix what each adapter must do with a given forward pass, so the decoding can be checked with no model at all.",
+    "threshold": 0.7,
+    "label_order": "sym_model.projections.TAGGER_LABELS, frozen at 17 with the outside label first",
+    "tagger": [
+      {
+        "note": "repeat",
+        "shows": "One phrase with opposite meanings keeps both occurrences, and the absent one never becomes a draft.",
+        "window": {"start": 0, "end": 39, "tokens": 12, "cut": false},
+        "tokens": [
+          {"id": 1, "offsets": [0, 0], "label": "O", "score": 1.0},
+          {"id": 273, "offsets": [0, 1], "label": "O", "score": 0.98},
+          {"id": 1184, "offsets": [1, 9], "label": "O", "score": 0.95},
+          {"id": 2391, "offsets": [9, 13], "label": "B-drink-absent", "score": 0.81},
+          {"id": 261, "offsets": [13, 14], "label": "O", "score": 0.9},
+          {"id": 3310, "offsets": [14, 22], "label": "O", "score": 0.93},
+          {"id": 315, "offsets": [22, 25], "label": "O", "score": 0.9},
+          {"id": 261, "offsets": [25, 26], "label": "O", "score": 0.88},
+          {"id": 1082, "offsets": [26, 31], "label": "O", "score": 0.9},
+          {"id": 796, "offsets": [31, 35], "label": "O", "score": 0.92},
+          {"id": 2391, "offsets": [35, 39], "label": "B-drink-present", "score": 0.77},
+          {"id": 2, "offsets": [0, 0], "label": "O", "score": 1.0}
+        ],
+        "repaired": 0,
+        "boundaries": 2,
+        "decoded": [
+          {"kind": "drink", "state": "absent", "start": 9, "end": 13, "score": 0.81},
+          {"kind": "drink", "state": "present", "start": 35, "end": 39, "score": 0.77}
+        ],
+        "placed": [
+          {"kind": "drink", "start": 10, "end": 13, "had": false, "score": 0.81},
+          {"kind": "drink", "start": 36, "end": 39, "had": true, "score": 0.77}
+        ],
+        "unreachable": 0,
+        "split": 0,
+        "withheld": [],
+        "drafts": [
+          {"kind": "drink", "start": 36, "end": 39, "had": true, "score": 0.77}
+        ]
+      },
+      {
+        "note": "leading",
+        "shows": "Subwords inside one mention, a continuation label that continues nothing, and two leading spaces no token reaches.",
+        "window": {"start": 0, "end": 42, "tokens": 13, "cut": false},
+        "tokens": [
+          {"id": 1, "offsets": [0, 0], "label": "O", "score": 1.0},
+          {"id": 273, "offsets": [2, 3], "label": "O", "score": 0.97},
+          {"id": 3310, "offsets": [3, 11], "label": "O", "score": 0.94},
+          {"id": 9001, "offsets": [11, 15], "label": "B-drink-absent", "score": 0.83},
+          {"id": 9002, "offsets": [15, 17], "label": "I-drink-absent", "score": 0.79},
+          {"id": 2391, "offsets": [17, 21], "label": "I-drink-absent", "score": 0.74},
+          {"id": 261, "offsets": [21, 22], "label": "O", "score": 0.9},
+          {"id": 1082, "offsets": [22, 27], "label": "O", "score": 0.91},
+          {"id": 796, "offsets": [27, 31], "label": "O", "score": 0.92},
+          {"id": 9001, "offsets": [31, 37], "label": "I-drink-present", "score": 0.88},
+          {"id": 2391, "offsets": [37, 41], "label": "I-drink-present", "score": 0.81},
+          {"id": 279, "offsets": [41, 42], "label": "O", "score": 0.95},
+          {"id": 2, "offsets": [0, 0], "label": "O", "score": 1.0}
+        ],
+        "repaired": 1,
+        "boundaries": 2,
+        "decoded": [
+          {"kind": "drink", "state": "absent", "start": 11, "end": 21, "score": 0.74},
+          {"kind": "drink", "state": "present", "start": 31, "end": 41, "score": 0.81}
+        ],
+        "placed": [
+          {"kind": "drink", "start": 12, "end": 21, "had": false, "score": 0.74},
+          {"kind": "drink", "start": 32, "end": 41, "had": true, "score": 0.81}
+        ],
+        "unreachable": 0,
+        "split": 0,
+        "withheld": [],
+        "drafts": [
+          {"kind": "drink", "start": 32, "end": 41, "had": true, "score": 0.81}
+        ]
+      }
+    ],
+    "span": [
+      {
+        "note": "overlap",
+        "shows": "Every span-family hit is a positive, so the absent symptom is unrepresentable and a draft inside it stays a wrong item for the scorer to classify.",
+        "window": {"start": 0, "end": 19, "tokens": 4, "cut": false},
+        "found": {
+          "drink": [{"start": 0, "end": 3, "confidence": 0.95}],
+          "symptom": [{"start": 14, "end": 18, "confidence": 0.61}]
+        },
+        "placed": [
+          {"kind": "drink", "start": 0, "end": 3, "had": true, "score": 0.95},
+          {"kind": "symptom", "start": 14, "end": 18, "had": true, "score": 0.61}
+        ],
+        "unreachable": 0,
+        "split": 0,
+        "withheld": [],
+        "drafts": [
+          {"kind": "drink", "start": 0, "end": 3, "had": true, "score": 0.95}
+        ]
+      },
+      {
+        "note": "oversize",
+        "shows": "A decoded span with word-character edges that still splits a word is refused here, because the reader would otherwise drop it silently.",
+        "window": {"start": 0, "end": 31, "tokens": 6, "cut": true},
+        "found": {
+          "food": [{"start": 16, "end": 26, "confidence": 0.9}]
+        },
+        "placed": [],
+        "unreachable": 0,
+        "split": 1,
+        "withheld": [],
+        "drafts": []
+      }
+    ],
+    "decisions": {
+      "note": "crossing",
+      "shows": "Two windows disagree about one mention. Both claims survive deduplication and the adapter withholds the mention rather than ranking them.",
+      "hits": "the window_hits of the crossing note above",
+      "withheld": [[45, 48]],
+      "drafts": [
+        {"kind": "drink", "start": 7, "end": 10, "had": true, "score": 0.9}
+      ]
+    }
+  }
 }
