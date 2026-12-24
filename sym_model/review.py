@@ -26,12 +26,17 @@ from .projections import POLICY_VERSION
 from .records import Claim, Note, RecordError, Span, _unique_fields, read_notes
 
 SCHEMA_VERSION = 1
+INDEPENDENCE_VERSION = 1
 SPLITS: tuple[str, ...] = ("train", "dev", "test")
 # Every evaluation note is re-labeled, so review cost scales with the training
 # corpus only through the sample.
 SAMPLED = "train"
 SAMPLE_DENOMINATOR = 10
 PASSES = 2
+#: What a custodian attests about two annotation acts. The tool checks that the
+#: record makes every claim and binds to these passes; the custodian verifies the
+#: claims themselves against the controlled store. See `docs/snapshots.md`.
+ATTESTS = ("separate_annotators", "queue_issued_to_each_act", "no_shared_drafts")
 QUEUE_FIELDS = ("queued", "missing_rows", "extra_rows")
 COUNT_FIELDS = frozenset({*FIELDS, *QUEUE_FIELDS})
 DISAGREEMENTS = (
@@ -91,6 +96,88 @@ def provenance() -> dict[str, object]:
         "platform": platform.system(),
         "project_seed": SEED,
     }
+
+
+@dataclass(frozen=True)
+class Independence:
+    """Evidence that two annotation acts, not one, produced these two passes.
+
+    Identical bytes are what genuine agreement looks like, so a digest can
+    neither prove nor refute independence. Each act is an opaque reference into
+    the controlled store, never a reviewer's name, and only their number reaches
+    a manifest.
+    """
+
+    split: str
+    queue_sha256: str
+    custodian: str
+    acts: tuple[str, ...]
+    passes_sha256: tuple[str, ...]
+    attests: tuple[str, ...]
+
+    def document(self, data: bytes) -> dict[str, object]:
+        """The publishable part: how many acts, who attested, and to what."""
+        return {
+            "acts": len(self.acts),
+            "custodian": self.custodian,
+            "attests": list(self.attests),
+            "sha256": digest(data),
+        }
+
+
+def read_independence(data: bytes) -> Independence:
+    """Validate one independence record. Binding and reuse are gate blockers."""
+    match load(data, "an independence record"):
+        case {
+            "independence_version": int() as version,
+            "split": str() as split,
+            "queue_sha256": str() as queue,
+            "custodian": str() as custodian,
+            "acts": [*acts],
+            "attests": [*attests],
+        } if hexes(queue) and split in SPLITS and len(acts) == PASSES:
+            if version != INDEPENDENCE_VERSION:
+                raise RecordError("independence record is not a supported version")
+            named, digests = [], []
+            for entry in acts:
+                match entry:
+                    case {"act": str() as act, "pass_sha256": str() as sha} if hexes(sha):
+                        named.append(identifier(act, "an annotation act"))
+                        digests.append(sha)
+                    case _:
+                        raise RecordError("an act needs a reference and the digest of its pass")
+            if not all(isinstance(claim, str) for claim in attests):
+                raise RecordError("independence claims must be identifiers")
+            return Independence(
+                split,
+                queue,
+                identifier(custodian, "the custodian"),
+                tuple(named),
+                tuple(digests),
+                tuple(identifier(claim, "an independence claim") for claim in attests),
+            )
+    raise RecordError("independence record carries no version, queue digest and two acts")
+
+
+def bindings(record: Independence, queue: Queue, passes: tuple[str, ...] = ()) -> tuple[str, ...]:
+    """Reasons a record does not describe this queue, these passes or two acts.
+
+    Two reviewers who agree submit identical bytes, so independence is attested
+    rather than computed; these are the parts of that attestation a tool can
+    check. One list for both consumers: the custodian's pre-freeze check refuses
+    them and the freeze reports them as blockers, so the two cannot disagree. The
+    acts may be listed in either order, and omitted passes leave the rest checked.
+    """
+    reasons = []
+    if (record.split, record.queue_sha256) != (queue.split, digest(queue.template)):
+        reasons.append("independence_not_bound_to_this_queue")
+    if passes and sorted(record.passes_sha256) != sorted(passes):
+        reasons.append("independence_not_bound_to_these_passes")
+    if len(set(record.acts)) != PASSES:
+        reasons.append("reused_submission")
+    if not set(ATTESTS) <= set(record.attests):
+        reasons.append("independence_claims_incomplete")
+    return tuple(reasons)
 
 
 def review_sample(split: str, notes: dict[str, Note], *, seed: int = SEED) -> tuple[str, ...]:
@@ -388,6 +475,9 @@ def main() -> None:
     parser.add_argument("--resolve", type=Path, metavar="PATH", help="an adjudicated pass")
     parser.add_argument("--report", type=Path, metavar="PATH", help="the review report it resolves")
     parser.add_argument("--evidence", metavar="REF", help="opaque reference to the adjudication")
+    parser.add_argument(
+        "--independence", type=Path, metavar="PATH", help="check an independence record"
+    )
     args = parser.parse_args()
     if (args.first is None) != (args.second is None):
         parser.error("reconciliation needs both independent passes")
@@ -422,6 +512,16 @@ def main() -> None:
                 "queued": len(queue.ids),
                 "sha256": {"notes": queue.sha256, "template": digest(queue.template)},
             }
+        if args.independence:
+            # The custodian's pre-freeze check: every binding this command can
+            # check, which is all of them once both passes are supplied. The
+            # freeze repeats them over the review report it is given.
+            attested = args.independence.read_bytes()
+            record = read_independence(attested)
+            refused = bindings(record, queue, tuple(digest(raw) for raw in passes))
+            if refused:
+                raise RecordError(f"independence record refused: {', '.join(refused)}")
+            document["independence"] = record.document(attested)
     except RecordError as exc:
         parser.error(str(exc))
     except FileExistsError:

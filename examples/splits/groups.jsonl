@@ -1,32 +1,32 @@
-{"id": "t01", "group": "template:t01"}
-{"id": "t01", "group": "author:train"}
-{"id": "t02", "group": "template:t02"}
-{"id": "t02", "group": "author:train"}
-{"id": "t03", "group": "template:t03"}
-{"id": "t03", "group": "author:train"}
-{"id": "t04", "group": "template:t04"}
-{"id": "t04", "group": "author:train"}
-{"id": "t05", "group": "template:t05"}
-{"id": "t05", "group": "author:train"}
-{"id": "t06", "group": "template:t06"}
-{"id": "t06", "group": "author:train"}
-{"id": "t07", "group": "template:t07"}
-{"id": "t07", "group": "author:train"}
-{"id": "t08", "group": "template:t08"}
-{"id": "t08", "group": "author:train"}
-{"id": "t09", "group": "template:t09"}
-{"id": "t09", "group": "author:train"}
-{"id": "t10", "group": "template:t10"}
-{"id": "t10", "group": "author:train"}
-{"id": "d01", "group": "template:d01"}
-{"id": "d01", "group": "author:dev"}
-{"id": "d02", "group": "template:d02"}
-{"id": "d02", "group": "author:dev"}
-{"id": "d03", "group": "template:d03"}
-{"id": "d03", "group": "author:dev"}
-{"id": "e01", "group": "template:e01"}
-{"id": "e01", "group": "author:test"}
-{"id": "e02", "group": "template:e02"}
-{"id": "e02", "group": "author:test"}
-{"id": "e03", "group": "template:e03"}
-{"id": "e03", "group": "author:test"}
+{"id": "t01", "relation": "author", "key": "train"}
+{"id": "t01", "relation": "template", "key": "t01"}
+{"id": "t02", "relation": "author", "key": "train"}
+{"id": "t02", "relation": "template", "key": "t02"}
+{"id": "t03", "relation": "author", "key": "train"}
+{"id": "t03", "relation": "template", "key": "t03"}
+{"id": "t04", "relation": "author", "key": "train"}
+{"id": "t04", "relation": "template", "key": "t04"}
+{"id": "t05", "relation": "author", "key": "train"}
+{"id": "t05", "relation": "template", "key": "t05"}
+{"id": "t06", "relation": "author", "key": "train"}
+{"id": "t06", "relation": "template", "key": "t06"}
+{"id": "t07", "relation": "author", "key": "train"}
+{"id": "t07", "relation": "template", "key": "t07"}
+{"id": "t08", "relation": "author", "key": "train"}
+{"id": "t08", "relation": "template", "key": "t08"}
+{"id": "t09", "relation": "author", "key": "train"}
+{"id": "t09", "relation": "template", "key": "t09"}
+{"id": "t10", "relation": "author", "key": "train"}
+{"id": "t10", "relation": "template", "key": "t10"}
+{"id": "d01", "relation": "author", "key": "dev"}
+{"id": "d01", "relation": "template", "key": "d01"}
+{"id": "d02", "relation": "author", "key": "dev"}
+{"id": "d02", "relation": "template", "key": "d02"}
+{"id": "d03", "relation": "author", "key": "dev"}
+{"id": "d03", "relation": "template", "key": "d03"}
+{"id": "e01", "relation": "author", "key": "test"}
+{"id": "e01", "relation": "template", "key": "e01"}
+{"id": "e02", "relation": "author", "key": "test"}
+{"id": "e02", "relation": "template", "key": "e02"}
+{"id": "e03", "relation": "author", "key": "test"}
+{"id": "e03", "relation": "template", "key": "e03"}

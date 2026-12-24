@@ -200,8 +200,14 @@ is too narrow.
 - Report **95% intervals from a cluster bootstrap**, resampling whole clusters
   with replacement, not individual notes.
 - A cluster is the **writer** where the writer is known, otherwise the
-  **template family**. The clustering is part of the data manifest, so two runs
-  cannot silently cluster differently.
+  **template family**, and a note with neither known stands alone.
+  [The primary sampling cluster](duplicates.md#the-primary-sampling-cluster)
+  derives it from the declared relationships under
+  [issue 36](https://github.com/Rhovian/sym-model/issues/36), so two runs cannot
+  silently cluster differently: the number of clusters, the number of lone notes
+  and the digest of the declarations are all published with the snapshot, and the
+  per-note mapping stays private. A note standing alone is the optimistic
+  reading, so report the lone-note count beside the interval.
 - The paired bootstrap resamples the same clusters for both arms.
 
 **Zero observed errors still carry risk.** Report a nonzero upper bound over

@@ -24,23 +24,41 @@ from .review import (
     SAMPLED,
     SPLITS,
     Queue,
+    ReviewReport,
+    bindings,
     digest,
     disagreements,
     load,
     outstanding,
     provenance,
+    read_independence,
     read_resolution,
     read_review,
 )
 
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 AUDIT_ISSUE = 1
-# Issue 1's forwarded contract: attestation_version 1, check cross_split_duplicates,
+# Issue 1's forwarded contract: attestation_version 2, check cross_split_duplicates,
 # both matched as literals below since a bare name in a pattern would capture.
 CLEAN = "clean"
-STATUSES = frozenset({CLEAN, "leak"})
-LEAK_FIELDS = frozenset({"exact", "overlap", "grouped", "pairs"})
-GROUPING_COUNTS = frozenset({"declared_notes", "groups", "crossing_groups", "ungrouped_notes"})
+STATUSES = frozenset({CLEAN, "finding"})
+FINDING_FIELDS = frozenset({"exact", "overlap", "grouped", "ambiguous", "findings"})
+GROUPING_COUNTS = frozenset(
+    {
+        "declared_notes",
+        "relations",
+        "crossing_relations",
+        "undeclared_notes",
+        "missing_required",
+        "unmatched_declarations",
+        "unknown_relations",
+        "inapplicable_relations",
+        "clusters",
+        "singleton_clusters",
+    }
+)
+#: Issue 36's coverage verdict. Only complete evidence clears the gate.
+COMPLETE = "complete"
 # The audit parameters a freeze accepts. These are issue 1's working assumptions,
 # not an owner decision; pinning them stops a rerun under looser settings passing.
 AUDIT_PARAMETERS: dict[str, object] = {
@@ -57,7 +75,7 @@ class Attestation:
 
     status: str
     splits: dict[str, tuple[int, str]]
-    leaks: dict[str, int]
+    findings: dict[str, int]
     parameters: dict[str, object]
     grouping: dict[str, int | str] | None
 
@@ -71,14 +89,19 @@ def _tally(raw: dict[object, object], fields: frozenset[str]) -> dict[str, int]:
 
 def _grouping(raw: dict[object, object]) -> dict[str, int | str]:
     """Grouping evidence, restricted to the aggregate fields a manifest may publish."""
-    if raw.keys() != {"sha256", *GROUPING_COUNTS}:
+    if raw.keys() != {"sha256", "coverage", *GROUPING_COUNTS}:
         raise RecordError("grouping evidence is missing a field or carries an extra one")
-    sha = raw["sha256"]
+    sha, coverage = raw["sha256"], raw["coverage"]
     if not isinstance(sha, str) or not HEX.fullmatch(sha):
         raise RecordError("grouping evidence carries no digest of the group file")
+    if not isinstance(coverage, str) or not coverage.strip():
+        raise RecordError("grouping evidence carries no coverage verdict")
     return {
         "sha256": sha,
-        **_tally({k: v for k, v in raw.items() if k != "sha256"}, GROUPING_COUNTS),
+        "coverage": coverage,
+        **_tally(
+            {k: v for k, v in raw.items() if k not in ("sha256", "coverage")}, GROUPING_COUNTS
+        ),
     }
 
 
@@ -90,11 +113,11 @@ def read_attestation(data: bytes) -> Attestation:
     """
     match load(data, "the duplicate audit attestation"):
         case {
-            "attestation_version": 1,
+            "attestation_version": 2,
             "check": "cross_split_duplicates",
             "status": str() as status,
             "splits": [*rows],
-            "leaks": {**leaks},
+            "findings": {**findings},
             **rest,
         }:
             covered = {}
@@ -115,11 +138,11 @@ def read_attestation(data: bytes) -> Attestation:
             return Attestation(
                 status,
                 covered,
-                _tally(leaks, LEAK_FIELDS),
+                _tally(findings, FINDING_FIELDS),
                 parameters,
                 None if grouping is None else _grouping(grouping),
             )
-    raise RecordError("attestation is not a version 1 cross-split duplicate report")
+    raise RecordError("attestation is not a version 2 cross-split duplicate report")
 
 
 def queues(splits: dict[str, bytes]) -> dict[str, Queue]:
@@ -137,9 +160,10 @@ def snapshot(parsed: dict[str, Queue]) -> dict[str, dict[str, int | str]]:
 
 
 def _audit_blockers(audit: Attestation, frozen: dict[str, dict[str, int | str]]) -> list[str]:
-    """Gate on issue 1: a clean status, zero leaks, grouping evidence and these exact files."""
+    """Gate on issues 1 and 36: a clean status, no findings, complete lineage
+    evidence and these exact files."""
     reasons = []
-    if audit.status != CLEAN or any(audit.leaks.values()):
+    if audit.status != CLEAN or any(audit.findings.values()):
         reasons.append("duplicate_audit_not_clean")
     if audit.parameters != AUDIT_PARAMETERS:
         reasons.append("duplicate_audit_parameters_not_approved")
@@ -149,18 +173,31 @@ def _audit_blockers(audit: Attestation, frozen: dict[str, dict[str, int | str]])
         declared = sum(int(split["notes"]) for split in frozen.values())
         if audit.grouping["declared_notes"] != declared:
             reasons.append("duplicate_audit_covers_other_notes")
-        if audit.grouping["ungrouped_notes"]:
-            reasons.append("duplicate_audit_has_ungrouped_notes")
-        # Crossing relations are the grouped leak; declared notes carry some relation.
-        if audit.grouping["crossing_groups"] or (declared and not audit.grouping["groups"]):
+        if audit.grouping["coverage"] != COMPLETE or audit.grouping["missing_required"]:
+            reasons.append("relationship_coverage_incomplete")
+        # Crossing relations are the grouped finding; declared notes carry relations.
+        if audit.grouping["crossing_relations"] or (declared and not audit.grouping["relations"]):
             reasons.append("duplicate_audit_grouping_inconsistent")
     if audit.splits != {name: (int(s["notes"]), str(s["sha256"])) for name, s in frozen.items()}:
         reasons.append("duplicate_audit_not_bound_to_these_files")
     return reasons
 
 
+def _independence_blockers(
+    queue: Queue, review: ReviewReport, attested: bytes | None
+) -> tuple[dict[str, object] | None, list[str]]:
+    """Gate the evidence that two separate annotation acts produced these passes.
+
+    Absent evidence blocks; `review.bindings` holds the rest of the contract.
+    """
+    if attested is None:
+        return None, ["independence_not_attested"]
+    record = read_independence(attested)
+    return record.document(attested), list(bindings(record, queue, review.passes_sha256))
+
+
 def _review_blockers(
-    queue: Queue, report: bytes, settled: bytes | None
+    queue: Queue, report: bytes, settled: bytes | None, attested: bytes | None
 ) -> tuple[dict[str, object], list[str]]:
     """Gate one split's review and build its audit trail entry.
 
@@ -200,6 +237,8 @@ def _review_blockers(
     # The frozen labels on the queued notes must be the labels review settled.
     if agreed != queue.labels:
         reasons.append("labels_not_reviewed")
+    independence, independence_reasons = _independence_blockers(queue, review, attested)
+    reasons += independence_reasons
     entry: dict[str, object] = {
         "counts": counts,
         "sha256": {
@@ -209,6 +248,7 @@ def _review_blockers(
             "passes": list(review.passes_sha256),
         },
         "resolution": resolution,
+        "independence": independence,
     }
     return entry, reasons
 
@@ -219,6 +259,7 @@ def manifest(
     attestation: bytes,
     *,
     resolutions: dict[str, bytes] | None = None,
+    independence: dict[str, bytes] | None = None,
     revision: str | None = None,
 ) -> dict[str, object]:
     """Build the versioned snapshot manifest and its gate."""
@@ -229,12 +270,15 @@ def manifest(
     settled = resolutions or {}
     if not settled.keys() <= splits.keys():
         raise RecordError("a resolution must name a split being frozen")
+    attested = independence or {}
+    if not attested.keys() <= splits.keys():
+        raise RecordError("an independence record must name a split being frozen")
     audit = read_attestation(attestation)
     reasons: list[str] = []
     review: dict[str, object] = {}
     for name in SPLITS:
         review[name], split_reasons = _review_blockers(
-            parsed[name], reviews[name], settled.get(name)
+            parsed[name], reviews[name], settled.get(name), attested.get(name)
         )
         reasons += split_reasons
     reasons += _audit_blockers(audit, frozen)
@@ -256,7 +300,7 @@ def manifest(
             "status": audit.status,
             # Only the approved values are ever published; a mismatch is a blocker.
             "parameters": audit.parameters if audit.parameters == AUDIT_PARAMETERS else None,
-            "leaks": audit.leaks,
+            "findings": audit.findings,
             "grouping": audit.grouping,
             "sha256": digest(attestation),
         },
@@ -282,6 +326,9 @@ def main() -> None:
     parser.add_argument("--split", action="append", default=[], metavar="NAME=PATH", required=True)
     parser.add_argument("--review", action="append", default=[], metavar="NAME=PATH", required=True)
     parser.add_argument("--resolution", action="append", default=[], metavar="NAME=PATH")
+    parser.add_argument(
+        "--independence", action="append", default=[], metavar="NAME=PATH", required=True
+    )
     parser.add_argument("--attestation", type=Path, required=True, metavar="PATH")
     parser.add_argument(
         "--output", type=Path, metavar="PATH", help="write the manifest to a new PATH"
@@ -294,6 +341,7 @@ def main() -> None:
             _pairs(args.review, "--review"),
             args.attestation.read_bytes(),
             resolutions=_pairs(args.resolution, "--resolution", whole=False),
+            independence=_pairs(args.independence, "--independence"),
             revision=source_revision(),
         )
         if args.output:
@@ -305,7 +353,7 @@ def main() -> None:
     except FileExistsError:
         parser.error("manifest already exists, choose another path")
     except OSError:
-        parser.error("could not read a split, review report, resolution or attestation")
+        parser.error("could not read a split, review, resolution, independence record or audit")
     print(json.dumps(report, indent=2))
     raise SystemExit(report["gate"] != "frozen")
 

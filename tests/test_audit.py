@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sym_model.audit import Audit, Row, _containment, _fingerprint, audit
+from sym_model.audit import STATES, Audit, Row, _containment, _fingerprint, audit, cluster
 from sym_model.records import RecordError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,10 +33,34 @@ def notes(prefix: str, *texts: str) -> bytes:
     return "".join(json.dumps(row) + "\n" for row in rows).encode()
 
 
-def counts(groups: bytes, *values: int) -> dict[str, object]:
-    fields = ("declared_notes", "groups", "crossing_groups", "ungrouped_notes")
+# The aggregate grouping evidence, in the order the audit publishes it.
+EVIDENCE = (
+    "declared_notes",
+    "relations",
+    "crossing_relations",
+    "undeclared_notes",
+    "missing_required",
+    "unmatched_declarations",
+    "unknown_relations",
+    "inapplicable_relations",
+    "clusters",
+    "singleton_clusters",
+)
+
+
+def counts(groups: bytes, *values: int, coverage: str = "complete") -> dict[str, object]:
     digest = hashlib.sha256(groups).hexdigest()
-    return {"sha256": digest, **dict(zip(fields, values, strict=True))}
+    tally = dict(zip(EVIDENCE, values, strict=True))
+    return {"sha256": digest, **tally, "coverage": coverage}
+
+
+def declare(*rows: tuple[str, str, str]) -> bytes:
+    """Declaration rows. A `key` naming a state declares the absence instead."""
+    return "".join(
+        json.dumps({"id": key, "relation": relation, "state" if value in STATES else "key": value})
+        + "\n"
+        for key, relation, value in rows
+    ).encode()
 
 
 def check(left: str, right: str, *, groups: bytes | None = None) -> Audit:
@@ -70,13 +94,21 @@ class OverlapTest(unittest.TestCase):
                     measured = _containment(_fingerprint(1, left), _fingerprint(1, right))
                     self.assertEqual((measured, checked.status), (expected, "clean"))
                     continue
-                (pair,) = checked.pairs
+                (pair,) = checked.findings
                 # An exact match reports 1.0 regardless of containment, so short notes leak.
                 overlap = 1.0 if kind == "exact" else expected
                 self.assertEqual((pair.kind, pair.overlap), (kind, overlap))
                 self.assertEqual(pair.rows, (Row("train", 1), Row("dev", 1)))
                 self.assertEqual(
-                    checked.leaks, {"exact": 0, "overlap": 0, "grouped": 0, kind: 1, "pairs": 1}
+                    checked.counts,
+                    {
+                        "exact": 0,
+                        "overlap": 0,
+                        "grouped": 0,
+                        "ambiguous": 0,
+                        kind: 1,
+                        "findings": 1,
+                    },
                 )
         # Degenerate notes are reported so a reviewer can see why a pair matched.
         counted = check("Tea again.", RUN + "toast")
@@ -84,42 +116,155 @@ class OverlapTest(unittest.TestCase):
             [(s.short_notes, s.repetitive_notes) for s in counted.splits], [(1, 0), (0, 1)]
         )
 
-    def test_grouping_retains_every_relation_and_gates_the_attestation(self) -> None:
-        # t0 shares a template family with dev and an author with held. Both must fire.
-        # The author key avoids hex characters so the privacy check cannot match a digest.
-        lineage = (
-            b'{"id":"t0","group":"template:breakfast"}\n'
-            b'{"id":"t0","group":"author:wren-7"}\n'
-            b'{"id":"d0","group":"template:breakfast"}\n'
-            b'{"id":"h0","group":"author:wren-7"}\n'
+    def test_notes_with_no_words_report_no_measurable_overlap(self) -> None:
+        # Two different punctuation-only notes normalize to the same empty string.
+        # Comparing them would report an exact duplicate of nothing, so the audit
+        # reports the overlap as unavailable instead and counts the notes.
+        checked = check("...", "!!!")
+        self.assertEqual((checked.status, checked.findings), ("clean", ()))
+        self.assertEqual([(s.short_notes, s.empty_notes) for s in checked.splits], [(1, 1), (1, 1)])
+        # A measured zero is the other case, covered by the containment table above.
+
+    def test_a_reused_id_is_an_ambiguous_join_rather_than_a_membership(self) -> None:
+        # One id in two splits is either one note across a boundary or two notes
+        # issued one identity, and nothing here can tell those apart. Without the
+        # check, the dev note would inherit the train note's author and cross.
+        reused = declare(
+            ("t0", "author", "wren"),
+            ("t0", "template", "breakfast"),
+            ("d0", "author", "lark"),
+            ("d0", "template", "sleep"),
+        )
+        splits = {"train": notes("t", MORNING), "dev": notes("d", "Slept badly.")}
+        collision = {name: data.replace(b'"d0"', b'"t0"') for name, data in splits.items()}
+        checked = audit(collision, groups=reused)
+        self.assertEqual(checked.status, "finding")
+        self.assertEqual(
+            checked.counts,
+            {"exact": 0, "overlap": 0, "grouped": 0, "ambiguous": 1, "findings": 1},
+        )
+        (finding,) = checked.findings
+        self.assertEqual(
+            (finding.kind, finding.overlap, finding.rows),
+            ("ambiguous", None, (Row("train", 1), Row("dev", 1))),
+        )
+        # The ambiguous note joins nothing, so its declarations cannot cross a
+        # boundary, and the coverage it leaves behind is visible to issue 2.
+        assert checked.grouping is not None
+        self.assertEqual(
+            (checked.grouping["coverage"], checked.grouping["undeclared_notes"]),
+            ("partial", 1),
+        )
+        # The same files with distinct ids are clean and fully declared.
+        self.assertEqual(
+            audit(splits, groups=reused).grouping, counts(reused, 2, 4, 0, 0, 0, 0, 0, 0, 2, 0)
+        )
+
+    def test_relations_are_kinded_simultaneous_and_separately_reported(self) -> None:
+        # t0 shares a template family with two other splits, an author and a minimal
+        # pair with dev, and pivots a second pair. Every relation is retained and
+        # checked on its own, and one crossing is one relation however many rows it
+        # spans. The keys avoid hex characters so the privacy check cannot match a digest.
+        lineage = declare(
+            ("t0", "template", "breakfast"),
+            ("t0", "author", "wren-7"),
+            ("t0", "pair", "tea-negation"),
+            ("t0", "pair", "toast-kind"),
+            ("d0", "template", "breakfast"),
+            ("d0", "author", "wren-7"),
+            ("d0", "pair", "tea-negation"),
+            ("h0", "template", "breakfast"),
+            ("h0", "author", "lark-9"),
+            # A template and an author sharing one local name are two clusters, so
+            # this note joins none of t0's relations.
+            ("h1", "template", "wren-7"),
+            ("h1", "author", "breakfast"),
         )
         splits = {
             "train": notes("t", MORNING),
             "dev": notes("d", "Plain rice and steamed greens, no drink with it."),
-            "held": notes("h", "Slept badly after the long drive north."),
+            "held": notes(
+                "h",
+                "Slept badly after the long drive north.",
+                "Cold start, then a long walk by the canal.",
+            ),
         }
         checked = audit(splits, groups=lineage)
-        # The three notes share no wording, so only declared relations can leak.
-        self.assertEqual(checked.leaks, {"exact": 0, "overlap": 0, "grouped": 2, "pairs": 2})
-        crossed = [(Row("train", 1), Row("dev", 1)), (Row("train", 1), Row("held", 1))]
+        # The notes share no wording, so only declared relations can cross.
         self.assertEqual(
-            [(pair.kind, pair.overlap, pair.rows) for pair in checked.pairs],
-            [("grouped", None, rows) for rows in crossed],
+            checked.counts,
+            {"exact": 0, "overlap": 0, "grouped": 3, "ambiguous": 0, "findings": 3},
         )
-        self.assertEqual(checked.grouping, counts(lineage, 3, 2, 2, 0))
+        crossed = (Row("train", 1), Row("dev", 1))
+        self.assertEqual(
+            [(finding.kind, finding.overlap, finding.rows) for finding in checked.findings],
+            [
+                # One template family in three splits is one crossing over three rows.
+                ("grouped", None, (*crossed, Row("held", 1))),
+                # The author and the minimal pair span the same two rows and are
+                # still two findings: two independent boundaries were breached.
+                ("grouped", None, crossed),
+                ("grouped", None, crossed),
+            ],
+        )
+        # Two minimal pairs on one note are two relations, not one merged cluster.
+        self.assertEqual(checked.grouping, counts(lineage, 4, 7, 3, 0, 0, 0, 0, 0, 3, 0))
         # A group key can name an author, so no key may reach any output.
         self.assertNotIn("wren", json.dumps(checked.report(rows=True)))
-        # An undeclared note leaves lineage evidence incomplete for a freeze.
-        lone = b'{"id":"t0","group":"pair-tea"}\n'
-        loose = check(MORNING, "Slept badly.", groups=lone)
-        self.assertEqual(loose.grouping, counts(lone, 1, 1, 0, 1))
-        # Repeating a membership is a mistake, not a second relation. A repeated JSON
-        # field must stop the audit too rather than silently keep the last value: the
-        # lost "group" below is the crossing one, which would attest clean.
+
+    def test_missing_unmatched_and_unknown_declarations_stay_visible(self) -> None:
+        # A note with no author declared at all leaves a required relationship
+        # missing, which does not fail the audit and does block a freeze.
+        partial = declare(("t0", "template", "breakfast"), ("absent-1", "author", "ghost"))
+        loose = check(MORNING, "Slept badly.", groups=partial)
+        self.assertEqual(loose.status, "clean")
+        self.assertEqual(
+            loose.grouping, counts(partial, 2, 1, 0, 1, 2, 1, 0, 0, 2, 1, coverage="partial")
+        )
+        # Declared absences are coverage: the note says what is unknown about it.
+        stated = declare(
+            ("t0", "author", "unknown"),
+            ("t0", "template", "inapplicable"),
+            ("d0", "author", "lark"),
+            ("d0", "template", "inapplicable"),
+        )
+        said = check(MORNING, "Slept badly.", groups=stated)
+        self.assertEqual(said.grouping, counts(stated, 2, 1, 0, 0, 0, 0, 1, 2, 2, 1))
+
+    def test_the_primary_sampling_cluster_follows_the_declared_relations(self) -> None:
+        # Issue 23 resamples clusters, so one note yields one reproducible choice
+        # while issue 1 keeps checking every relation the note declares.
+        known = {"author": ["wren"], "template": ["breakfast"], "pair": ["tea-negation"]}
+        self.assertEqual(cluster(known), ("author", "wren"))
+        # An unknown writer with a known template clusters on the template family.
+        self.assertEqual(
+            cluster({"author": [], "template": ["breakfast"]}), ("template", "breakfast")
+        )
+        # Missing information for both leaves no cluster, so the note stands alone.
+        self.assertIsNone(cluster({"author": [], "template": []}))
+        # A repeatable relation contributes its lowest key, never a row order.
+        self.assertEqual(
+            cluster({"pair": ["toast-kind", "tea-negation"]}), ("pair", "tea-negation")
+        )
+
+    def test_broken_declarations_stop_the_audit(self) -> None:
+        splits = {"train": notes("t", MORNING), "dev": notes("d", "Slept badly.")}
+        lineage = declare(("t0", "author", "wren-7"), ("t0", "template", "breakfast"))
+        # Repeating a single-valued relation is a mistake, not a second relation, and
+        # a repeated JSON field must stop the audit rather than keep the last value.
         for broken in (
-            lineage + b'{"id":"t0","group":"author:wren-7"}\n',
-            b'{"id":"t0","group":"author:wren-7","group":"template:train-only"}\n',
-            b'{"id":"t0","id":"d0","group":"author:wren-7"}\n',
+            lineage + declare(("t0", "author", "lark-9")),
+            lineage + declare(("t0", "author", "unknown")),
+            lineage + declare(("t0", "pair", "tea")) + declare(("t0", "pair", "tea")),
+            b'{"id":"t0","relation":"author","key":"wren-7","key":"lark-9"}\n',
+            b'{"id":"t0","id":"d0","relation":"author","key":"wren-7"}\n',
+            # A version 1 membership row names no relation kind, so it is refused
+            # rather than read as an opaque key. See the migration in the docs.
+            b'{"id":"t0","group":"author:wren-7"}\n',
+            b'{"id":"t0","relation":"writer","key":"wren-7"}\n',
+            b'{"id":"t0","relation":"author","state":"missing"}\n',
+            # Every note has an origin, so an author is at worst unknown.
+            b'{"id":"t0","relation":"author","state":"inapplicable"}\n',
         ):
             with self.assertRaises(RecordError):
                 audit(splits, groups=broken)
@@ -141,11 +286,11 @@ class CommandTest(unittest.TestCase):
             done = self.run_audit(*groups, "--rows", "--attest", str(out))
             self.assertEqual(done.returncode, 0, done.stderr)
             report = json.loads(done.stdout)
-            self.assertEqual((report["status"], report["pairs"]), ("clean", []))
+            self.assertEqual((report["status"], report["locations"]), ("clean", []))
             written = out.read_text()
             attestation = json.loads(written)
-            self.assertEqual(attestation["attestation_version"], 1)
-            self.assertNotIn("pairs", attestation)
+            self.assertEqual(attestation["attestation_version"], 2)
+            self.assertNotIn("locations", attestation)
             self.assertEqual(
                 [split["sha256"] for split in attestation["splits"]],
                 [split["sha256"] for split in report["splits"]],
@@ -165,10 +310,13 @@ class CommandTest(unittest.TestCase):
             done = self.run_audit("--split", f"held={leak}", "--rows")
             self.assertEqual(done.returncode, 1)
             report = json.loads(done.stdout)
-            self.assertEqual(report["leaks"], {"exact": 1, "overlap": 1, "grouped": 0, "pairs": 2})
+            self.assertEqual(
+                report["findings"],
+                {"exact": 1, "overlap": 1, "grouped": 0, "ambiguous": 0, "findings": 2},
+            )
             # Every unordered pair of splits is compared, not only the first two.
             self.assertEqual(
-                [(pair["kind"], pair["rows"]) for pair in report["pairs"]],
+                [(found["kind"], found["rows"]) for found in report["locations"]],
                 [
                     ("overlap", [{"split": "train", "line": 1}, {"split": "held", "line": 2}]),
                     ("exact", [{"split": "dev", "line": 2}, {"split": "held", "line": 1}]),
@@ -178,15 +326,18 @@ class CommandTest(unittest.TestCase):
             apart = work / "apart.jsonl"
             apart.write_bytes(notes("a", "Slept badly after the long drive north."))
             lineage = work / "lineage.jsonl"
-            lineage.write_text(
-                '{"id":"train-1","group":"author:wren-7"}\n{"id":"a0","group":"author:wren-7"}\n'
+            lineage.write_bytes(
+                declare(("train-1", "author", "wren-7"), ("a0", "author", "wren-7"))
             )
             only = self.run_audit("--split", f"apart={apart}", "--groups", str(lineage), "--rows")
             self.assertEqual(only.returncode, 1)
             grouped = json.loads(only.stdout)
-            self.assertEqual(grouped["leaks"], {"exact": 0, "overlap": 0, "grouped": 1, "pairs": 1})
             self.assertEqual(
-                [(pair["kind"], pair["rows"]) for pair in grouped["pairs"]],
+                grouped["findings"],
+                {"exact": 0, "overlap": 0, "grouped": 1, "ambiguous": 0, "findings": 1},
+            )
+            self.assertEqual(
+                [(found["kind"], found["rows"]) for found in grouped["locations"]],
                 [("grouped", [{"split": "train", "line": 1}, {"split": "apart", "line": 1}])],
             )
             self.assertIn("name each split once", self.run_audit("--split", f"train={leak}").stderr)

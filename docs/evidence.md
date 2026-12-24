@@ -39,6 +39,58 @@ one with nothing to review. The bar itself is open: the owner decides whether a
 proven false event blocks selection. Accuracy targets still need owner
 approval, so the scorer has no pass value at all.
 
+### 2026-12-24 · Note identity, kinded relations and attested independence
+
+**Status and scope** · Invented fixtures for
+[issue 36](https://github.com/Rhovian/sym-model/issues/36) with
+[issue 1](https://github.com/Rhovian/sym-model/issues/1) and
+[issue 2](https://github.com/Rhovian/sym-model/issues/2). No corpus, held-out
+file or dataset production was involved, so nothing here measures leakage,
+agreement or coverage in real data. Every rule below is a working assumption
+awaiting owner confirmation.
+
+**Provenance** · Branch `36-dataset-audit-freeze`, based on `591fc38`; the work
+is uncommitted, so that revision alone does not reproduce these commands and
+both tools report a null source revision until the branch is committed clean.
+Run `python -m sym_model.audit`, `python -m sym_model.review` and
+`python -m sym_model.freeze` over `examples/audit/` and `examples/splits/`,
+Python 3.14.11 offline. The commands and the full tables are in
+[the duplicate audit](duplicates.md) and [the snapshots](snapshots.md).
+
+**Decisions** · A note id is the identity; the row location, the split role and
+the file revision are not. An id found in two audited splits is an `ambiguous`
+finding that fails the audit and joins no relation, because the tool cannot tell
+one note crossing a boundary from two notes issued one identity. A declaration
+names a relation kind, so a `template` and an `author` sharing a local name are
+two clusters; `author` and `template` are required of every note, by key or by a
+state that says whether the value is `unknown` or the relation `inapplicable`.
+The primary sampling cluster for
+[issue 23](https://github.com/Rhovian/sym-model/issues/23) is the first known key
+in the order `author`, `template`, `lineage`, `pair`, and a note with nothing
+known stands alone; every relation is still checked for crossings. A freeze
+blocks unless coverage is `complete`, so zero findings and complete evidence stay
+distinct verdicts.
+
+A note with no words after normalization has an **unavailable** overlap rather
+than a measured zero, after two different punctuation-only notes compared equal
+as an exact duplicate of nothing.
+
+Independence is **attested, not computed**: two reviewers who agree submit
+byte-identical files, so the custodian's record names two annotation acts, binds
+to the issued queue and these two pass digests, and the tool refuses one act
+named twice. Act and custodian references are opaque, and only their number
+reaches a manifest.
+
+**Not decided** · The required relations, the states, the cluster precedence,
+whether relations should merge into connected components, who may hold the
+custodian role, and the audit parameters carried over from 2026-12-22.
+
+**Migration** · Grouping rows, the attestation and the manifest are all at a new
+version; version 1 records are refused rather than upgraded. See
+[the migration](duplicates.md#migrating-a-version-1-grouping-file). The committed
+fixtures and `examples/splits/attestation.json` were regenerated, so the
+published counts are reproducible rather than asserted.
+
 ### 2026-12-22 · Containment over the smaller note, with lineage required for a freeze
 
 **Status and scope** · Invented fixtures for

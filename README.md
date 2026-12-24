@@ -109,9 +109,15 @@ uv run --locked python -m sym_model.audit \
 ```
 
 The [duplicate audit](docs/duplicates.md) compares five-word overlap and
-declared lineage across splits. It exits 1 on any leak and reports counts,
-digests and line numbers, never note text. A separate custodian runs the real
-cross-boundary check; its attestation is what a freeze consumes.
+declared relationships across splits. It exits 1 on any finding — an overlap, an
+exact match, a template family or writer spanning two splits, or one note id
+found in two of them — and reports counts, digests and line numbers, never note
+text, ids or group keys. A clean exit is not complete coverage: the same report
+says whether every note declared the relationships
+[the identity contract](docs/duplicates.md#what-identifies-a-note) requires. A
+separate custodian runs the real cross-boundary check; its attestation is what a
+[freeze](docs/snapshots.md) consumes, alongside two independent label reviews
+and the custodian's evidence that they were two annotation acts.
 
 ## Check the tokenizers
 
