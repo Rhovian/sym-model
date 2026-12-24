@@ -10,11 +10,15 @@ from sym_model import SEED
 from sym_model.freeze import manifest, queues, read_attestation, verify
 from sym_model.records import Note, RecordError, read_notes
 from sym_model.review import (
+    ATTESTS,
+    PASSES,
     SPLITS,
     Queue,
+    bindings,
     digest,
     disagreements,
     outcome,
+    read_independence,
     read_resolution,
     read_review,
     reconcile,
@@ -70,9 +74,49 @@ def disputed_pass(name: str) -> bytes:
     return jsonl(lines[0].replace('"kind": "drink"', '"kind": "food"', 1), *lines[1:])
 
 
+def attested(name: str, report: bytes | None = None, **changes: object) -> bytes:
+    """The custodian's independence record, bound to whatever passes a review compared."""
+    review = json.loads(report if report is not None else report_of(name))
+    acts = [f"store/act-{letter}" for letter in "ab"]
+    record: dict[str, object] = {
+        "independence_version": 1,
+        "split": name,
+        "queue_sha256": review["queue_sha256"],
+        "custodian": "custodian-7",
+        "acts": [
+            {"act": act, "pass_sha256": sha}
+            for act, sha in zip(acts, review["passes_sha256"], strict=True)
+        ],
+        "attests": list(ATTESTS),
+    }
+    return json.dumps(record | changes).encode()
+
+
 def clean() -> tuple[dict[str, bytes], dict[str, bytes], bytes]:
     splits = {name: FILES[name].read_bytes() for name in SPLITS}
     return splits, {name: report_of(name) for name in SPLITS}, ATTESTATION.read_bytes()
+
+
+def manifest_of(
+    splits: dict[str, bytes],
+    reviews: dict[str, bytes],
+    attestation: bytes,
+    *,
+    resolutions: dict[str, bytes] | None = None,
+    independence: dict[str, bytes] | None = None,
+    revision: str | None = None,
+) -> dict[str, object]:
+    """A freeze whose independence evidence follows the reviews it is given."""
+    if independence is None:
+        independence = {name: attested(name, reviews[name]) for name in reviews}
+    return manifest(
+        splits,
+        reviews,
+        attestation,
+        resolutions=resolutions,
+        independence=independence,
+        revision=revision,
+    )
 
 
 def edit(data: bytes, **changes: object) -> bytes:
@@ -268,9 +312,11 @@ class ResolutionTest(unittest.TestCase):
 
         splits, reviews, attestation = clean()
         reviews["dev"] = report
-        self.assertIn("unresolved_disagreements", blocked(manifest(splits, reviews, attestation)))
+        self.assertIn(
+            "unresolved_disagreements", blocked(manifest_of(splits, reviews, attestation))
+        )
         document = json.dumps(settled.document()).encode()
-        frozen = manifest(splits, reviews, attestation, resolutions={"dev": document})
+        frozen = manifest_of(splits, reviews, attestation, resolutions={"dev": document})
         self.assertEqual((frozen["gate"], frozen["blocked_by"]), ("frozen", []))
         # The trail keeps what was counted before adjudication beside what settled it.
         entry = trail(frozen, "dev")
@@ -296,7 +342,7 @@ class ResolutionTest(unittest.TestCase):
             ("resolution_added_unreviewed_mentions", edit(document, added=1)),
         ):
             with self.subTest(reason=reason, swap=digest(swap)[:8]):
-                given = manifest(splits, reviews, attestation, resolutions={"dev": swap})
+                given = manifest_of(splits, reviews, attestation, resolutions={"dev": swap})
                 self.assertIn(reason, blocked(given))
         # When adjudication changes a label, the settled outcome is the adjudicator's and
         # the committed file no longer matches: it has to be rewritten before it freezes.
@@ -306,7 +352,7 @@ class ResolutionTest(unittest.TestCase):
         self.assertIn(
             "labels_not_reviewed",
             blocked(
-                manifest(
+                manifest_of(
                     splits,
                     reviews,
                     attestation,
@@ -359,7 +405,7 @@ class FreezeTest(unittest.TestCase):
         splits, reviews, attestation = clean()
         for claimed in (dict.fromkeys(counts, 0), counts | {"notes": 2}):
             with self.subTest(notes=claimed["notes"]):
-                given = manifest(
+                given = manifest_of(
                     splits, reviews | {"dev": edit(report, counts=claimed)}, attestation
                 )
                 self.assertIn("review_coverage_inconsistent", blocked(given))
@@ -373,7 +419,7 @@ class FreezeTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 forged = edit(report, counts=claimed)
                 self.assertIn(
-                    reason, blocked(manifest(splits, reviews | {"dev": forged}, attestation))
+                    reason, blocked(manifest_of(splits, reviews | {"dev": forged}, attestation))
                 )
 
     def test_a_review_of_another_sample_cannot_cover_this_queue(self) -> None:
@@ -392,24 +438,24 @@ class FreezeTest(unittest.TestCase):
         self.assertEqual(report.counts["queued"], len(here.ids))
         self.assertNotEqual(report.queue_sha256, digest(here.template))
         document = json.dumps(report.document()).encode()
-        frozen = manifest(splits, reviews | {"train": document}, attestation)
+        frozen = manifest_of(splits, reviews | {"train": document}, attestation)
         self.assertIn("review_not_bound_to_these_files", blocked(frozen))
 
     def test_duplicate_audit_evidence_must_be_complete_and_consistent(self) -> None:
-        # Absent evidence is not clean evidence: an empty leaks object satisfies `any`
-        # and a grouping object with no digest satisfies a presence check.
+        # Absent evidence is not clean evidence: an empty findings object satisfies
+        # `any` and a grouping object with no digest satisfies a presence check.
         attestation = ATTESTATION.read_bytes()
         covered = json.loads(attestation)["splits"]
         grouping = json.loads(attestation)["grouping"]
-        leaks = json.loads(attestation)["leaks"]
+        findings = json.loads(attestation)["findings"]
         self.assertEqual(read_attestation(attestation).status, "clean")
         for name, bad in {
-            "no leak counters": edit(attestation, leaks={}),
-            "one leak counter missing": edit(
-                attestation, leaks={k: v for k, v in leaks.items() if k != "pairs"}
+            "no finding counters": edit(attestation, findings={}),
+            "one finding counter missing": edit(
+                attestation, findings={k: v for k, v in findings.items() if k != "findings"}
             ),
-            "unrecognized leak counter": edit(attestation, leaks=leaks | {"maybe": 0}),
-            "negative leak counter": edit(attestation, leaks=leaks | {"pairs": -1}),
+            "unrecognized finding counter": edit(attestation, findings=findings | {"maybe": 0}),
+            "negative finding counter": edit(attestation, findings=findings | {"findings": -1}),
             "grouping without a digest": edit(
                 attestation, grouping={k: v for k, v in grouping.items() if k != "sha256"}
             ),
@@ -419,7 +465,12 @@ class FreezeTest(unittest.TestCase):
             "grouping with a private field": edit(
                 attestation, grouping=grouping | {"author_lark": 3}
             ),
-            "another version": edit(attestation, attestation_version=2),
+            "grouping without a coverage verdict": edit(
+                attestation, grouping={k: v for k, v in grouping.items() if k != "coverage"}
+            ),
+            # Version 1 carried no identity findings and no coverage verdict, so a
+            # freeze cannot read one as evidence under this contract.
+            "a version 1 attestation": edit(attestation, attestation_version=1),
             "another check": edit(attestation, check="near_duplicates"),
             "no status": without(attestation, "status"),
             "unrecognized status": edit(attestation, status="reviewer_lark"),
@@ -435,27 +486,102 @@ class FreezeTest(unittest.TestCase):
 
         stale = edit(attestation, splits=[covered[0] | {"sha256": "0" * 64}, *covered[1:]])
         for reason, audit in (
-            ("duplicate_audit_not_clean", edit(attestation, status="leak")),
-            ("duplicate_audit_not_clean", edit(attestation, leaks=leaks | {"pairs": 1})),
+            ("duplicate_audit_not_clean", edit(attestation, status="finding")),
+            (
+                "duplicate_audit_not_clean",
+                edit(attestation, findings=findings | {"ambiguous": 1, "findings": 1}),
+            ),
             ("duplicate_audit_without_grouping_evidence", without(attestation, "grouping")),
             ("duplicate_audit_covers_other_notes", grouped(declared_notes=15)),
-            ("duplicate_audit_has_ungrouped_notes", grouped(ungrouped_notes=1)),
-            ("duplicate_audit_grouping_inconsistent", grouped(crossing_groups=1)),
-            ("duplicate_audit_grouping_inconsistent", grouped(groups=0)),
+            ("relationship_coverage_incomplete", grouped(coverage="partial")),
+            ("relationship_coverage_incomplete", grouped(missing_required=1)),
+            ("duplicate_audit_grouping_inconsistent", grouped(crossing_relations=1)),
+            ("duplicate_audit_grouping_inconsistent", grouped(relations=0)),
             ("duplicate_audit_not_bound_to_these_files", stale),
         ):
             with self.subTest(reason=reason, audit=digest(audit)[:8]):
-                frozen = manifest(splits, reviews, audit)
+                frozen = manifest_of(splits, reviews, audit)
                 self.assertEqual(frozen["gate"], "blocked")
                 self.assertIn(reason, blocked(frozen))
         # An unapproved parameter is named by its blocker and never echoed.
-        odd = manifest(splits, reviews, edit(attestation, denominator="jaccard_union"))
+        odd = manifest_of(splits, reviews, edit(attestation, denominator="jaccard_union"))
         self.assertIn("duplicate_audit_parameters_not_approved", blocked(odd))
         self.assertNotIn("jaccard_union", json.dumps(odd))
 
+    def test_independence_evidence_separates_agreement_from_a_reused_submission(self) -> None:
+        # Two reviewers who agree on every mention submit identical bytes, so no
+        # digest comparison and no difference count can tell genuine agreement from
+        # one submission handed in twice. The custodian's record is the evidence.
+        splits, reviews, attestation = clean()
+        acts = json.loads(attested("dev", reviews["dev"]))["acts"]
+        self.assertEqual(
+            json.loads(reviews["dev"])["passes_sha256"], [digest(gold_pass("dev"))] * 2
+        )
+        self.assertEqual({act["pass_sha256"] for act in acts}, {digest(gold_pass("dev"))})
+        frozen = manifest_of(splits, reviews, attestation)
+        self.assertEqual((frozen["gate"], frozen["blocked_by"]), ("frozen", []))
+        # Only the number of acts, the custodian and the claims are published.
+        self.assertEqual(
+            trail(frozen, "dev")["independence"],
+            {
+                "acts": PASSES,
+                "custodian": "custodian-7",
+                "attests": list(ATTESTS),
+                "sha256": digest(attested("dev", reviews["dev"])),
+            },
+        )
+        self.assertFalse(strings(frozen) & {act["act"] for act in acts})
+
+        def record(**changes: object) -> dict[str, bytes]:
+            given = {name: attested(name, reviews[name]) for name in SPLITS}
+            return given | {"dev": attested("dev", reviews["dev"], **changes)}
+
+        for reason, given in (
+            # One act, twice: the same annotation act cannot be its own check.
+            ("reused_submission", record(acts=[acts[0], acts[0]])),
+            ("independence_not_bound_to_this_queue", record(queue_sha256="0" * 64)),
+            (
+                "independence_not_bound_to_these_passes",
+                record(acts=[acts[0], acts[1] | {"pass_sha256": "0" * 64}]),
+            ),
+            ("independence_claims_incomplete", record(attests=list(ATTESTS[:-1]))),
+            (
+                "independence_not_attested",
+                {name: attested(name, reviews[name]) for name in ("train", "test")},
+            ),
+        ):
+            with self.subTest(reason=reason):
+                blocking = manifest_of(splits, reviews, attestation, independence=given)
+                self.assertEqual(blocking["gate"], "blocked")
+                self.assertIn(reason, blocked(blocking))
+        cases: dict[str, dict[str, object]] = {
+            "another version": {"independence_version": 2},
+            "one act": {"acts": [acts[0]]},
+            "an act without a digest": {"acts": [{"act": "store/act-a"}, acts[1]]},
+            "an act digest that is not a digest": {
+                "acts": [acts[0] | {"pass_sha256": "x"}, acts[1]]
+            },
+            "a custodian who is not a reference": {"custodian": "Lark, second reader"},
+            "an act that is not a reference": {
+                "acts": [acts[0] | {"act": "reviewer lark"}, acts[1]]
+            },
+            "a claim that is not a reference": {"attests": [*ATTESTS, "they sat apart"]},
+            "another split": {"split": "sealed"},
+        }
+        # Two distinct passes, so the order the record lists the acts in can matter.
+        two = report_of("dev", gold_pass("dev"), disputed_pass("dev"))
+        digests = json.loads(two)["passes_sha256"]
+        self.assertNotEqual(*digests)
+        signed = read_independence(attested("dev", two))
+        # A record describes two acts, not a first and a second submission.
+        self.assertEqual(bindings(signed, queue_of("dev"), tuple(reversed(digests))), ())
+        for name, bad in cases.items():
+            with self.subTest(case=name), self.assertRaises(RecordError):
+                read_independence(attested("dev", reviews["dev"], **bad))
+
     def test_clean_review_and_audit_freeze_an_aggregate_manifest(self) -> None:
         splits, reviews, attestation = clean()
-        frozen = manifest(splits, reviews, attestation, revision="0" * 40)
+        frozen = manifest_of(splits, reviews, attestation, revision="0" * 40)
         self.assertEqual((frozen["gate"], frozen["blocked_by"]), ("frozen", []))
         # Independent expectations for the published counts and digests.
         self.assertEqual(
@@ -493,17 +619,17 @@ class FreezeTest(unittest.TestCase):
         for text in {note.text for note in notes.values()}:
             self.assertNotIn(text, json.dumps(frozen))
         with self.assertRaises(RecordError):
-            manifest({"train": splits["train"]}, reviews, attestation)
+            manifest_of({"train": splits["train"]}, reviews, attestation)
         with self.assertRaises(RecordError):
-            manifest(splits, {n: reviews[n] for n in ("train", "dev")}, attestation)
+            manifest_of(splits, {n: reviews[n] for n in ("train", "dev")}, attestation)
         with self.assertRaises(RecordError):
-            manifest(splits, reviews, attestation, resolutions={"sealed": b"{}"})
+            manifest_of(splits, reviews, attestation, resolutions={"sealed": b"{}"})
 
     def test_changed_labels_and_changed_bytes_both_invalidate_a_snapshot(self) -> None:
         # The queue omits labels, so two reviewers can agree while the frozen file carries
         # a different one; and a whitespace-only edit changes no label at all.
         splits, reviews, attestation = clean()
-        frozen = manifest(splits, reviews, attestation)
+        frozen = manifest_of(splits, reviews, attestation)
         self.assertTrue(verify(frozen, splits))
         self.assertTrue(verify(json.loads(json.dumps(frozen)), splits))
         relabelled = splits | {
@@ -512,7 +638,7 @@ class FreezeTest(unittest.TestCase):
         self.assertEqual(
             digest(queue_of("test").template), digest(queues(relabelled)["test"].template)
         )
-        self.assertIn("labels_not_reviewed", blocked(manifest(relabelled, reviews, attestation)))
+        self.assertIn("labels_not_reviewed", blocked(manifest_of(relabelled, reviews, attestation)))
         for name in SPLITS:
             with self.subTest(split=name):
                 spaced = splits | {name: splits[name].replace(b'{"id"', b'{ "id"', 1)}
@@ -520,7 +646,7 @@ class FreezeTest(unittest.TestCase):
                 self.assertFalse(verify(frozen, spaced))
                 self.assertIn(
                     "review_not_bound_to_these_files",
-                    blocked(manifest(spaced, reviews, attestation)),
+                    blocked(manifest_of(spaced, reviews, attestation)),
                 )
 
     def test_command_line_queue_review_resolve_and_gate(self) -> None:
@@ -549,6 +675,20 @@ class FreezeTest(unittest.TestCase):
             self.assertEqual(json.loads(done.stdout)["blockers"], ["unresolved_disagreements"])
             paths["dev"].write_text(done.stdout)
             self.assertIn("already exists", call(*review).stderr)
+            # The custodian checks the independence record before handing it on.
+            records = {name: work / f"{name}-acts.json" for name in SPLITS}
+            for name in SPLITS:
+                records[name].write_bytes(attested(name, paths[name].read_bytes()))
+            checked = call(*review[:3], "--independence", str(records["dev"]))
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            self.assertEqual(
+                json.loads(checked.stdout)["independence"]["acts"], PASSES, checked.stdout
+            )
+            # The check refuses what the freeze would block on, rather than printing
+            # a shape check a custodian could read as a binding one.
+            refused = call(*review[:3], "--independence", str(records["train"]))
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn("independence_not_bound_to_this_queue", refused.stderr)
             self.assertIn(
                 "both independent passes", call(*review[:3], "--first", str(first)).stderr
             )
@@ -563,6 +703,8 @@ class FreezeTest(unittest.TestCase):
                         f"{name}={FILES[name]}",
                         "--review",
                         f"{name}={paths[name]}",
+                        "--independence",
+                        f"{name}={records[name]}",
                     ]
                 return call(*command, *extra)
 

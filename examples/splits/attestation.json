@@ -1,7 +1,7 @@
 {
-  "attestation_version": 1,
+  "attestation_version": 2,
   "check": "cross_split_duplicates",
-  "created_at": "2026-12-23T00:19:59.029452+00:00",
+  "created_at": "2026-12-24T18:05:29.199830+00:00",
   "source_revision": null,
   "normalization": "nfkc-casefold-word-runs",
   "shingle_words": 5,
@@ -25,17 +25,25 @@
     }
   ],
   "grouping": {
-    "sha256": "fe28ed9c1df39c1c88f49cf15c028a45bdee1031f2e5b55442e9df8f97d44b2c",
+    "sha256": "d5525323a09c8f423404b642e72469e068d34e96ca55b5ef4affbe955b7be680",
     "declared_notes": 16,
-    "groups": 19,
-    "crossing_groups": 0,
-    "ungrouped_notes": 0
+    "relations": 19,
+    "crossing_relations": 0,
+    "undeclared_notes": 0,
+    "missing_required": 0,
+    "unmatched_declarations": 0,
+    "unknown_relations": 0,
+    "inapplicable_relations": 0,
+    "clusters": 3,
+    "singleton_clusters": 0,
+    "coverage": "complete"
   },
-  "leaks": {
+  "findings": {
     "exact": 0,
     "overlap": 0,
     "grouped": 0,
-    "pairs": 0
+    "ambiguous": 0,
+    "findings": 0
   },
   "status": "clean"
 }

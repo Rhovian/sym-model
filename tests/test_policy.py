@@ -159,6 +159,7 @@ class CalibrationTest(unittest.TestCase):
         first = {
             "agree": pair((TEA, True))["n"],
             "kind": pair((TEA, True))["n"],
+            "both": pair((TEA, True))["n"],
             "occurrence": pair((PAIN_SPAN, False))["n"],
             "boundary": pair((PAIN_SPAN, False))["n"],
             "split": pair((Span("symptom", 8, 13), False), (Span("symptom", 14, 18), False))["n"],
@@ -168,6 +169,9 @@ class CalibrationTest(unittest.TestCase):
         second = {
             "agree": pair((TEA, True))["n"],
             "kind": pair((Span("food", 0, 3), True))["n"],
+            # A kind mismatch takes precedence, so one mention disputed on both the
+            # kind and the claim is one conflict rather than two.
+            "both": pair((Span("food", 0, 3), False))["n"],
             "occurrence": pair((PAIN_SPAN, True))["n"],
             "boundary": pair((Span("symptom", 14, 18), False))["n"],
             "split": pair((Span("symptom", 8, 18), False))["n"],
@@ -177,9 +181,9 @@ class CalibrationTest(unittest.TestCase):
         self.assertEqual(
             agreement(first, second),
             {
-                "notes": 7,
+                "notes": 8,
                 "agreed": 1,
-                "kind_conflicts": 1,
+                "kind_conflicts": 2,
                 "occurrence_conflicts": 1,
                 "boundary_conflicts": 5,
                 "only_first": 1,
