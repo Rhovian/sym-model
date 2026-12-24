@@ -91,7 +91,10 @@ def span_graphs(model: Any, tokenizer: Any) -> tuple[tuple[Any, Any], dict[str, 
 
     hidden = model.hidden_size
 
-    class Encoder(torch.nn.Module):
+    # `torch.*` is `follow_imports = "skip"` so the ml extra stays optional, which
+    # makes `Module` `Any` and strict mode refuse the subclass. Both wrappers are
+    # real `nn.Module`s at runtime; only the stub is missing.
+    class Encoder(torch.nn.Module):  # type: ignore[misc]
         def __init__(self, encoder: Any) -> None:
             super().__init__()
             self.encoder = encoder
@@ -101,7 +104,7 @@ def span_graphs(model: Any, tokenizer: Any) -> tuple[tuple[Any, Any], dict[str, 
                 input_ids=input_ids, attention_mask=attention_mask
             ).last_hidden_state
 
-    class Scorer(torch.nn.Module):
+    class Scorer(torch.nn.Module):  # type: ignore[misc]
         def __init__(self, extractor: Any) -> None:
             super().__init__()
             self.extractor = extractor
