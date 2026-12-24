@@ -44,6 +44,7 @@ wandb/
 
 # Only these hand-written contract examples belong in Git.
 !/examples/notes.jsonl
+!/examples/baseline.jsonl
 !/examples/predictions.jsonl
 !/examples/policy.jsonl
 !/examples/events.jsonl

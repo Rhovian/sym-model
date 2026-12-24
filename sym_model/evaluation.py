@@ -1,8 +1,10 @@
 """Dev scoring with exact boundaries, separated error reasons and a review queue."""
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 
+from . import rules
 from .records import (
     Claim,
     Note,
@@ -11,6 +13,7 @@ from .records import (
     Span,
     contradictions,
     disjoint,
+    merge,
     overlapping,
 )
 
@@ -33,6 +36,50 @@ REASONS = ("false_events", "wrong_kinds", "wrong_subjects", *UNRESOLVED)
 PENDING = ("unresolved_mentions", "unresolved_annotations", "contradicted_mentions")
 # Which question an unsettled claim leaves open, for the private review queue.
 OPEN_CLAIMS = {True: "unknown_subject", False: "writer_uncertainty"}
+# What the supplied predictions are. `raw` means the model's own observations,
+# `filtered` means a pass a context or kind filter has already pruned. Only the
+# caller knows which, so it is declared rather than inferred, and a `filtered`
+# run reports the observation evidence as unavailable instead of inventing zeros
+# for it. This says nothing about the build that ran inference: a native,
+# exported or quantized artifact is declared separately.
+STAGES = ("raw", "filtered")
+# Every stage a prediction passes, in order, with the unit each one counts. The
+# order is the order of execution: each stage is measured on what the stage
+# before it left standing, so no stage is credited for a draft a later one would
+# have stopped. See [stage accounting](../docs/protocol.md#stage-accounting).
+PIPELINE: tuple[tuple[str, str], ...] = (
+    ("observations", "predicted spans"),
+    ("validation", "predicted spans"),
+    ("deduplication", "claims"),
+    ("confidence", "claims"),
+    ("conflicts", "claims"),
+    ("occurrence", "claims"),
+    ("context", "claims"),
+    ("kinds", "claims"),
+    ("drafts", "drafts"),
+)
+# The project's two rule stages, in `sym_model.rules`, run here on the claims
+# every earlier stage left standing. The rules baseline and a raw pass of model
+# predictions execute the same two functions, so no declaration about what a
+# filter kept exists or is needed. An already filtered pass ran them upstream at
+# an unknown version, so for one they are unavailable rather than zero.
+FILTERS = ("context", "kinds")
+#: The two rule stages by name, so the pipeline order alone decides when each runs.
+RULES: dict[str, Callable[[str, list[Prediction]], list[Prediction]]] = {
+    "context": rules.context,
+    "kinds": rules.kinds,
+}
+# The stages the scorer applies itself and a replay may stop after.
+APPLIED = ("deduplication", "confidence", "conflicts", "occurrence", *FILTERS)
+# What each stage reports. `entered`, `left` and `removed` count everything in
+# the stage's own unit; the two consequences count mentions, out of the ones
+# that entered the stage with a draft still ahead of them, which is a narrower
+# denominator and is published as such.
+FLOW = ("entered", "left", "removed", "wrong_drafts_prevented", "correct_items_lost")
+# How one observed claim compares with the note, in claims out of `observed`. An
+# absence the note confirms is a correct observation and no draft at all, so it
+# is neither a found item nor a wrong one.
+OBSERVED = ("correct_positive", "correct_absence", "wrong_claims", "pending")
 
 
 @dataclass(frozen=True)
@@ -49,6 +96,7 @@ class Scores:
     """Publishable aggregate counts beside the private review queue."""
 
     metrics: Metrics
+    accounting: dict[str, object]
     queue: tuple[Finding, ...]
 
 
@@ -78,19 +126,154 @@ def _reason(span: Span, index: dict[tuple[int, int], tuple[str, Claim]]) -> str:
     return "false_events"  # the writer's own words, labeled as not having reached them
 
 
+def _draftable(claims: list[Prediction]) -> set[Span]:
+    """The mentions a draft could still come from if this stage were the last.
+
+    An absent claim is not one, so `occurrence` removes claims that were never
+    draftable and both its consequences are zero by construction. An expected
+    mention called absent is the model's error, not a stage's, and
+    `suppressed_expected_mentions` counts it beside, not inside, this accounting:
+    [the protocol](../docs/protocol.md#what-each-counter-counts).
+    """
+    return {claim.span for claim in claims if claim.had}
+
+
+def _consequence(
+    before: set[Span], after: set[Span], expected: set[Span], pending: set[tuple[int, int]]
+) -> tuple[int, int]:
+    """What one stage prevented and what it cost, in mentions out of what entered.
+
+    Both are counted over the mentions a draft could still come from, so an
+    absence the stage removed is neither, a duplicate of a surviving draft is
+    neither, and a real item is charged once, to the stage its last claim left.
+    A draft on an unsettled mention is pending rather than wrong here too.
+    """
+    gone = before - after
+    prevented = sum(span not in expected and span.range not in pending for span in gone)
+    return prevented, len(gone & expected)
+
+
+def _observed(claim: Prediction, index: dict[tuple[int, int], tuple[str, Claim]]) -> str:
+    """Grade one observation against the note, before any filter has run.
+
+    This is what the model understood, not what it drafted. An absence the note
+    confirms is a correct observation and produces no draft, which is why it can
+    be neither a found item nor a wrong one.
+    """
+    labeled = index.get(claim.span.range)
+    if labeled is None:
+        return "wrong_claims"  # a mention the note records nowhere
+    kind, gold = labeled
+    if gold.drafted is None:
+        return "pending"  # no approved policy settles the claim behind it
+    if kind != claim.span.kind or gold.drafted != claim.had:
+        return "wrong_claims"
+    return "correct_positive" if claim.had else "correct_absence"
+
+
+def _row(stage: str, unit: str, evidence: str, **counts: int | None) -> dict[str, object]:
+    """One stage's accounting. Every count it cannot establish stays null."""
+    return {"stage": stage, "unit": unit, "evidence": evidence, **dict.fromkeys(FLOW), **counts}
+
+
+def _accounting(
+    flow: Counter[str],
+    observed: Counter[str],
+    *,
+    stage: str,
+    dropped: int,
+    items: int,
+    applied: tuple[str, ...],
+    matching: dict[str, object] | None,
+) -> dict[str, object]:
+    """Account for every stage, filling nothing in where the evidence is absent."""
+    admitted, raw = flow["deduplication.entered"], stage == "raw"
+    stages: list[dict[str, object]] = []
+    carried: int | None = None  # what the stage before this one left standing
+    for name, unit in PIPELINE:
+        blank = _row(name, unit, "unavailable")  # the row no evidence can fill
+        if name == "observations":
+            # Nothing observes what a model considered and did not emit, so what
+            # entered this stage does not exist at any stage setting. What left
+            # it is the supplied pass itself, and only where that pass is raw.
+            row = _row(name, unit, "measured", left=admitted + dropped) if raw else blank
+        elif name == "validation":
+            # A rejected span never became a claim, so what it would have
+            # drafted is unknowable rather than nothing.
+            row = _row(
+                name, unit, "measured", entered=admitted + dropped, left=admitted, removed=dropped
+            )
+        elif name in APPLIED and name not in applied:
+            # A rule stage an already filtered pass ran upstream at a version
+            # this scorer cannot see, or a stage a replay stopped before. The
+            # first cannot be recovered; the second removed nothing here and
+            # passed on what the stage before it left, so a cut leaves no hole.
+            passed = {"entered": carried, "left": carried, **dict.fromkeys(FLOW[2:], 0)}
+            row = blank if name in FILTERS and not raw else _row(name, unit, "not_run", **passed)
+        else:
+            # A stage the scorer applied, counted from the per-note flow. On the
+            # terminal `drafts` row see
+            # [the protocol](../docs/protocol.md#what-each-counter-counts).
+            entered, left = flow[f"{name}.entered"], flow[f"{name}.left"]
+            row = _row(
+                name,
+                unit,
+                "measured",
+                entered=entered,
+                left=left,
+                removed=entered - left,
+                wrong_drafts_prevented=flow[f"{name}.wrong_drafts_prevented"],
+                correct_items_lost=flow[f"{name}.correct_items_lost"],
+            )
+        stages.append(row)
+        if isinstance(standing := row["left"], int):
+            carried = standing
+    return {
+        "stages": stages,
+        # What the dictionary itself covered, where the dictionary is what ran.
+        "matching": matching,
+        # Understanding rather than draft quality, and only where the supplied
+        # predictions are the observations themselves.
+        "understanding": {
+            "observed": sum(observed.values()),
+            **{name: observed[name] for name in OBSERVED},
+            "recall": _ratio(observed["correct_positive"], items),
+        }
+        if raw
+        else None,
+    }
+
+
 def evaluate(
     notes: dict[str, Note],
     predictions: dict[str, list[Prediction]],
     threshold: float,
     *,
     dropped: int = 0,
+    stage: str = "filtered",
+    cutoff: str | None = None,
+    matching: dict[str, object] | None = None,
 ) -> Scores:
     if not 0 <= threshold <= 1:
         raise RecordError("threshold must be between 0 and 1")
+    if stage not in STAGES:
+        raise RecordError("unknown prediction stage")
+    raw = stage == "raw"
+    if cutoff is not None and (cutoff not in APPLIED or (cutoff in FILTERS and not raw)):
+        raise RecordError("stop a replay after a stage this run applies")
+    # The stages this run applies, in order. The rule stages run on a raw pass
+    # only: an already filtered one ran them upstream at a version the scorer
+    # cannot see, so rerunning them here would credit this one for that work.
+    applied = APPLIED[: len(APPLIED) - (0 if raw else len(FILTERS))]
+    if cutoff is not None:
+        applied = applied[: applied.index(cutoff) + 1]
     if not notes or notes.keys() != predictions.keys():
         raise RecordError("expected matching nonempty note and prediction sets")
 
     counts: Counter[str] = Counter()
+    # Stage accounting, keyed `stage.count`, and the observation grades beside it.
+    flow: Counter[str] = Counter()
+    observed: Counter[str] = Counter()
     queue: list[Finding] = []
     for key, note in notes.items():
         # Invalid gold stops the run. It is not a prediction's fault, and the
@@ -107,16 +290,38 @@ def evaluate(
         # A draft on one of those is pending, not wrong, so it stays out of every
         # wrong-item count and diagnostic and is reported as unresolved instead.
         pending = {span.range for _, span in unsettled}
-        confident = [p for p in predictions[key] if p.score >= threshold]
+        supplied = predictions[key]
+        # One claim reported twice is one claim, collapsed to its best score by
+        # the same `merge` the window path uses, so it is never an item lost.
+        distinct = merge(supplied)
+        confident = [p for p in distinct if p.score >= threshold]
         # One mention, two confident claims. Withheld from drafting and from
         # suppression alike, queued, and blocking selection: the owner's rule for
         # this case, in [the evidence log](../docs/evidence.md#decision-log).
         # Resolved here alone, so both prediction paths report the same numbers.
         conflicted = contradictions(confident)
         settled = [p for p in confident if p.span.range not in conflicted]
-        drafts = {p.span for p in settled if p.had}
-        hidden = {p.span for p in settled if not p.had}  # removed by the occurrence flag
-        unfiltered = {p.span for p in predictions[key]}
+        positive = [p for p in settled if p.had]
+        # Each stage on what the stage before it left standing. The project's own
+        # rule stages come last and run on the survivors, so neither is credited
+        # for a claim the threshold had already dropped or the conflict rule had
+        # already withheld. A replay stops after the stage `cutoff` names.
+        leaving: dict[str, tuple[list[Prediction], list[Prediction]]] = {
+            "deduplication": (supplied, distinct),
+            "confidence": (distinct, confident),
+            "conflicts": (confident, settled),
+            "occurrence": (settled, positive),
+        }
+        standing = positive
+        steps: list[tuple[str, list[Prediction], list[Prediction]]] = []
+        for name in applied:
+            before, after = leaving.get(name) or (standing, RULES[name](note.text, standing))
+            steps.append((name, before, after))
+            standing = after
+        # A draft needs a positive claim, so a replay that stops before the
+        # occurrence stage still drafts nothing from an absence.
+        drafts = _draftable(standing)
+        hidden = {p.span for p in settled if not p.had} if "occurrence" in applied else set()
         undecided = {span for span in drafts if span.range in pending}
         errors, missed = drafts - expected - undecided, expected - drafts
         counts["items"] += len(expected)
@@ -128,10 +333,22 @@ def evaluate(
         # is not yet known what a correct output on it would be.
         counts["exact_notes"] += not errors and not missed and not unsettled and not conflicted
         counts["suppressed_by_occurrence"] += len(hidden)
-        counts["unfiltered_found"] += len(expected & unfiltered)
-        raw_errors = {span for span in unfiltered - expected if span.range not in pending}
-        counts["unfiltered_wrong_items"] += len(raw_errors)
-        counts["unfiltered_wrong_notes"] += bool(raw_errors)
+        # What each stage received, emitted and cost, in its own unit. Both
+        # consequences are read off the mentions a draft could still come from,
+        # so the absences the occurrence flag removes are counted as neither.
+        for name, before, after in steps:
+            prevented, lost = _consequence(_draftable(before), _draftable(after), expected, pending)
+            flow[f"{name}.entered"] += len(before)
+            flow[f"{name}.left"] += len(after)
+            flow[f"{name}.wrong_drafts_prevented"] += prevented
+            flow[f"{name}.correct_items_lost"] += lost
+        # The final drafts, which reconcile with `found`, `wrong_items` and
+        # `unresolved_mentions`: every surviving draft is one of those three.
+        flow["drafts.entered"] += len(standing)
+        flow["drafts.left"] += len(drafts)
+        # Graded only where the supplied pass is the model's own output.
+        for claim in distinct if raw else []:
+            observed[_observed(claim, index)] += 1
         if not expected and not pending:
             # With an open claim the note is not known to be free of events.
             counts["drafts_on_empty_notes"] += len(drafts)
@@ -178,10 +395,6 @@ def evaluate(
         "drafts_on_empty_notes": counts["drafts_on_empty_notes"],
         "suppressed_by_occurrence": counts["suppressed_by_occurrence"],
         "suppressed_expected_mentions": counts["suppressed_expected_mentions"],
-        "unfiltered_found": counts["unfiltered_found"],
-        "unfiltered_recall": _ratio(counts["unfiltered_found"], counts["items"]),
-        "unfiltered_wrong_items": counts["unfiltered_wrong_items"],
-        "unfiltered_wrong_notes": counts["unfiltered_wrong_notes"],
         "dropped_predictions": dropped,
         "review_queue": len(queue),
         "unresolved": unresolved,
@@ -192,4 +405,13 @@ def evaluate(
         if counts["false_events"] or counts["wrong_subjects"]
         else "undecided",
     }
-    return Scores(metrics, tuple(queue))
+    accounting = _accounting(
+        flow,
+        observed,
+        stage=stage,
+        dropped=dropped,
+        items=counts["items"],
+        applied=applied,
+        matching=matching,
+    )
+    return Scores(metrics, accounting, tuple(queue))

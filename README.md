@@ -54,9 +54,33 @@ Then a real item disappears too.
 | 0.70 | 2 of 2 | 0 of 3 | Lunch drops out and rice stays |
 | 0.71 | 1 of 2 | 0 of 3 | The scorer also loses rice |
 
+Each report also says which step removed what, and where that evidence is
+missing: [stage accounting](docs/protocol.md#stage-accounting).
 The [scorer](docs/protocol.md#metrics) flags ambiguous errors for review.
 It can't declare a model ready. Use `--review PATH` outside the checkout
 for private per-note errors. Publish aggregate counts only.
+
+## What a dictionary already does
+
+Before measuring a model, measure the rules a model has to beat. This runs a
+versioned lexicon and real context rules over nine invented notes and replays
+the same predictions with the pipeline stopped after each step.
+
+```sh
+uv run --locked python -m sym_model baseline examples/baseline.jsonl \
+  --threshold 0.70 --replay
+```
+
+| Stopped after | Items found | Notes with a wrong draft |
+| --- | ---: | ---: |
+| The occurrence filter | 5 of 7 | 5 of 9 |
+| The context rules | 4 of 7 | 1 of 9 |
+| The kind rules | 4 of 7 | 0 of 9 |
+
+The dictionary alone drafts a porridge put off to tomorrow, a pet's water and a
+tea towel. The context rules stop seven wrong drafts and cost one real item: a
+tea the writer did have, in a clause that also says they skipped breakfast.
+That is the trade a model has to improve on, not a score to beat.
 
 ## What we're comparing
 

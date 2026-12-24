@@ -1,11 +1,11 @@
 # Working in sym-model
 
-Read [README](README.md), [the roadmap](ROADMAP.md) and the relevant issue.
+Read [README](README.md), [the roadmap](ROADMAP.md) and the relevant issues.
+Coordinate changes to the reader and shared formats.
 The lead should also read `.local/HANDOFF.md` when available in the main
 checkout. Ignored files stay behind when Niles creates a worktree.
 
-- Scope work to one issue. Issues 1, 2 and 3 can start independently with
-  fixtures. Coordinate changes to the reader and shared formats.
+- Treat a workaround as a signal to revisit the implementation plan. Reorder the work or combine related issues on one branch when that eliminates the workaround.
 - When a PR completes an issue, put `Closes #123` in the PR description
   with the actual issue number so GitHub closes it automatically on merge
   into `main`. Repeat the keyword for each completed issue. Use `Refs #123`

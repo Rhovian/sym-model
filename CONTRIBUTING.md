@@ -1,8 +1,9 @@
 # Contributing
 
-Choose one [roadmap issue](ROADMAP.md) and work on a branch. Include a small
-invented case that exercises the behavior. Explain how the change affects
-earlier measurements and link the checks in the pull request.
+Group related [roadmap issues](ROADMAP.md) on a branch when they deliver
+one working result. Include a small invented case that exercises the behavior.
+Explain how the change affects earlier measurements and link the checks
+in the pull request.
 
 ## Local checks
 

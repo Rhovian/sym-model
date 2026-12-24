@@ -1,5 +1,5 @@
 {
-  "_comment": "Invented provenance for the fixture decision run. Digests under checkpoint, tokenizer, configuration, training, filters.context, filters.kinds, export and quantization are placeholders; data_manifest.notes, outputs.predictions and the rules digests are real and bound to examples/notes.jsonl, examples/predictions.jsonl and the current rule sources. Changing the reader, the annotation policy, the projections or the evaluator moves the rules digests and invalidates this file by design. Keep a real sidecar in private storage.",
+  "_comment": "Invented provenance for the fixture decision run of a trained candidate whose predictions were already filtered upstream. Digests under checkpoint, tokenizer, configuration, training, export, quantization and filters.context/filters.kinds are placeholders; the last two are producer declarations about filtering this scorer never saw, checked for shape and never compared with a local identity. data_manifest.notes, outputs.predictions and the two rules digests are real and bound to examples/notes.jsonl, examples/predictions.jsonl and the reader, policy and evaluator sources. This run executed no matcher, lexicon or rule stage here, so it declares no identity for one. Keep a real sidecar in private storage.",
   "checkpoint": {
     "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
     "step": 1200,
@@ -47,15 +47,16 @@
   "filters": {
     "threshold": 0.7,
     "post_processing": [
-      "occurrence",
-      "confidence"
+      "confidence",
+      "conflicts",
+      "occurrence"
     ],
     "context": "7777777777777777777777777777777777777777777777777777777777777777",
     "kinds": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
   "rules": {
-    "label_schema": "b5fdd367ed9c182befd0e72cd6df41d48d20f22c0e9a90bfd2da0f628f01c9ec",
-    "rule_set": "3d843a88afda986ef0d2b09b76fc9536d8852cbc2caeb05c487057122a8924f3"
+    "label_schema": "60ae2a2d41744d3846d4392f65671db9851e3d9fd315b1029f328964fd91fd40",
+    "rule_set": "0a950997e995707b9c62a78cac621f602756e9f5b99d92e32b280d8550976430"
   },
   "hardware": {
     "device": "cpu",

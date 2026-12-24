@@ -42,9 +42,14 @@ and counted. Investigate any drops before relying on a report.
 
 ## Metrics
 
-1. Keep predictions with `had=true` and `score >= threshold`. Count identical
-   drafts once. The CLI expects any context and kind filters to have already
-   run. The fixture intentionally includes a false event.
+1. Count identical claims once — `records.merge`, the same collapse the window
+   path applies, keeping the best score for an identical `(kind, start, end,
+   had)` claim — then keep predictions with `score >= threshold` and `had=true`,
+   in that order. A pass declared `raw` then goes through the project's own
+   [context and kind rules](#the-rules-baseline); one declared `filtered`, the
+   default, went through filtering upstream and is scored as handed over. The
+   fixture intentionally includes a false event.
+   [Stage accounting](#stage-accounting) records each step.
 
    Before the occurrence filter, and so among the predictions the threshold
    already admitted, settle any mention the pass contradicts itself about.
@@ -88,11 +93,11 @@ and counted. Investigate any drops before relying on a report.
    `contradicted_mentions` and neither drafted nor suppressed. A note holding
    one is not an exact match.
 
-   Repeat the item counts over the unfiltered predictions,
-   meaning every predicted span before the occurrence and confidence filters.
-   The `unfiltered_*` counts therefore include drafts the filters correctly
-   removed, including a prediction that rightly asserts absence; they measure
-   what the filters contribute, not only the errors they removed.
+   What each filter contributed is reported by stage rather than by a second
+   pass over every supplied span. Earlier versions repeated the item counts over
+   the unfiltered predictions, which counted an accurate prediction of absence
+   as an unfiltered wrong item and said nothing about evidence a context or kind
+   filter had already removed. See [stage accounting](#stage-accounting).
 5. Classify every wrong item into exactly one reason. Exact boundaries on a
    labeled negative mention of the writer's own count toward `false_events`,
    even when the kind differs. Exact boundaries on another person's item count
@@ -107,8 +112,8 @@ and counted. Investigate any drops before relying on a report.
    `unresolved_annotations` and queued under `writer_uncertainty` or
    `unknown_subject`. It is **not** a recall target and **not** a negative. A
    draft at its boundaries counts toward `unresolved_mentions` and stays out of
-   `wrong_items`, `wrong_notes`, `drafts_on_empty_notes` and the `unfiltered_*`
-   error counts, and a note holding one is not an exact match. The pending
+   `wrong_items`, `wrong_notes`, `drafts_on_empty_notes` and every stage's
+   wrong-draft count, and a note holding one is not an exact match. The pending
    decision stays pending, and blocking the gate is a conservative computation
    rather than a ruling.
 
@@ -140,6 +145,212 @@ and counted. Investigate any drops before relying on a report.
    The scorer never reports a pass: accuracy targets need owner approval, and
    whether a proven false event blocks selection is an open owner decision.
 
+## Stage accounting
+
+A wrong draft can come from the model, from a filter or from the final draft
+decision, and the three are not the same defect. Every report carries an
+`accounting` block beside `metrics` that says what each stage received, what it
+emitted and what that cost, so the step responsible can be named. Final draft
+quality is still what `metrics` reports and still the basis for selection; the
+accounting explains it and replaces nothing in it.
+
+### What each stage receives and emits
+
+Stages are recorded in the order they run, and each is measured on what the
+stage before it left standing. The **prediction stage** is declared with
+`--stage`: `raw` means the supplied predictions are the model's own
+observations, `filtered` that a context or kind filter has already pruned them.
+That is separate from the **build** that ran inference, declared
+with `--build` as `native`, `onnx-fp32` or `onnx-int8`: no scorer can tell an
+exported or quantized artifact from the checkpoint, and a prefiltered native run
+and a raw quantized one are different questions.
+
+| Stage | Unit | Receives | Emits |
+| --- | --- | --- | --- |
+| `observations` | predicted spans | The note | Every span the model emitted |
+| `validation` | predicted spans | Supplied spans | The well-formed ones, as claims |
+| `deduplication` | claims | Admitted claims | One claim per kind, offsets and occurrence |
+| `confidence` | claims | Distinct claims | Those scoring at or above the threshold |
+| `conflicts` | claims | Confident claims | Those the pass does not contradict itself about |
+| `occurrence` | claims | Settled claims | Those asserting the event reached the writer |
+| `context` | claims | Positive claims still standing | Those the writer's own words support |
+| `kinds` | claims | Claims the context kept | Those whose kind the note does not contradict |
+| `drafts` | drafts | Claims the rules kept | The final unique drafts |
+
+The context and kind rules are the project's own, in
+[`sym_model/rules.py`](../sym_model/rules.py), and the scorer runs them. They
+are applied last, to the claims every earlier stage left standing, and their
+position in this order is what keeps them honest: a claim the threshold had
+already dropped, or the conflict rule had already withheld, has left the
+pipeline before a rule stage can be credited with removing it. Both stages only
+ever remove a claim. Neither can add a draft, revive one an earlier stage
+withheld, or relabel a kind, so the #31 rule on a contradicted mention is
+settled, counted and queued before either runs.
+
+The rules baseline and a raw pass of supplied model predictions execute the
+same two functions, which is what makes a model's post-processing comparable
+with the baseline's. An already filtered pass ran filtering upstream at a
+version the scorer cannot see, so it reports both rows as unavailable rather
+than rerunning them and claiming the result.
+
+### What each counter counts
+
+Each stage row carries its `unit` and the counts below, and `metrics` keeps its
+own denominators. The first three count everything in the stage's unit; the two
+consequences count mentions, and their denominator is narrower, because an
+absent claim could not have become a draft whatever the stage did with it.
+
+| Count | Unit | Out of | Meaning |
+| --- | --- | --- | --- |
+| `entered`, `left` | The stage's `unit` | — | What reached the stage and what survived it |
+| `removed` | The stage's `unit` | `entered` | `entered - left`, the stage's own reason being its name |
+| `wrong_drafts_prevented` | Mentions | Mentions entering with a draft still ahead | Removed here, and would have drafted wrongly |
+| `correct_items_lost` | Mentions | The same | Removed here, so missed from the drafts |
+
+Both consequences are counted over the mentions a draft could still come from,
+which keeps four outcomes distinct. A **correct absence** is a claim that the
+event did not reach the writer: it was never going to be a draft, so removing it
+neither prevents an error nor costs an item. A **rejected** prediction is a
+malformed span the reader never admitted, counted as `validation.removed` with
+both consequences null, because what it would have drafted is unknowable. A
+**discarded duplicate** is one claim reported twice, counted as
+`deduplication.removed` and never as an item lost. A **missed positive** is an
+expected mention no draft reached: `metrics.missed_items` counts it, and
+`correct_items_lost` says which stage removed its last positive claim, where
+there was one to remove.
+
+Where there was not, no stage lost it, and the occurrence stage is where that
+shows: it removes claims that were never draftable, so both its consequences are
+zero by construction rather than because the absence happened to be correct. An
+expected mention a confident claim called absent is a **model error, not a
+stage's**, and `metrics.suppressed_expected_mentions` is the count that names
+it, beside this accounting rather than inside it. The two are never added: the
+same mention can be called absent by one claim and have a positive claim removed
+at some stage, so a sum over both would count one missed item twice.
+
+`evidence` says what the row is worth. `measured` means the counts were observed
+on this run. `unavailable` means they cannot be: the row's counts are `null` and
+are never filled with zeros. `not_run` means the stage did not run, so it removed
+nothing and passed on what the stage before it left standing, which is what a
+[replay](#replaying-the-same-predictions) stopped short of that stage records. A
+`filtered` run reports `observations`, `context` and `kinds` as unavailable,
+because the predictions it was handed are already the output of something it
+cannot see.
+
+Where the supplied pass is the model's own output, `understanding` grades it
+against the note before any filter runs, in claims out of `observed`:
+`correct_positive`, `correct_absence`, `wrong_claims` and `pending`, with
+`recall` being `correct_positive` over `items`. This is what the model
+understood, not what it drafted; an absent claim alone is never a draft and
+never a found item. Where the observations are unavailable, `understanding` is
+`null`.
+
+### Tracing a case
+
+Three invented cases on one note, scored with `--stage raw`, each at the
+threshold its row names. The texts are invented and the predictions handwritten,
+so these trace the scorer's own stages rather than the rules baseline.
+
+`Tea, no toast.` labels the drink present and the toast absent.
+
+| Case | What the stages say |
+| --- | --- |
+| At 0.50, the pass predicts both, calling the toast absent | `occurrence` removes 1 claim, preventing and losing nothing: a correct absence. One draft, one item found |
+| At 0.70, two windows predict the drink at 0.90, a third drafts the toast at 0.60 | `deduplication` removes 1 claim, losing nothing: a duplicate of a surviving draft is no item. `confidence` removes the toast claim, preventing 1 wrong draft |
+| The same pass one step up, at 0.95 | `confidence` removes 2 claims: 1 wrong draft prevented, 1 real item lost. The threshold that stopped the error took the drink too |
+
+Raising the threshold removes a mistake and then removes a real item, exactly as
+[the README](../README.md#try-the-scorer) shows, and the accounting now names
+the step that did it. The [baseline](#the-rules-baseline) traces the same
+pipeline with the real rules doing the removing.
+
+**Reconciling with the scorer.** Every surviving draft is one of three things,
+so `drafts.left` equals `found + wrong_items + unresolved_mentions`. Where the
+observations are measured, `correct_positive` equals `found` plus the
+`correct_items_lost` of every stage: a mention observed as a positive claim is
+either drafted or removed at exactly one stage. The remaining `missed_items`
+were never observed as a positive claim at those boundaries — never observed at
+all, or observed as an absence, which `suppressed_expected_mentions` counts and
+this sum deliberately does not. Where the evidence is unavailable the sums are a
+lower bound, and the block says so rather than balancing itself with zeros.
+
+The `drafts` row is the terminal one. Deduplication leaves one claim per span,
+so its `entered` equals its `left` for every input; it is kept because the
+column has to end at the published final draft count.
+
+### The rules baseline
+
+```sh
+uv run --locked python -m sym_model baseline examples/baseline.jsonl \
+  --threshold 0.70 --replay
+```
+
+The baseline needs no predictions file: the matcher reads note text and produces
+them, so its prediction stage is `raw` by construction rather than by
+declaration, and its run type is `rules`, with no flag to say otherwise. The
+[lexicon](../sym_model/rules.py) is versioned on its own, independent of the
+schema and of any model revision, and every term and cue in it is invented for
+this public project. No dictionary is ever derived from a sealed input.
+
+The matcher is case-insensitive, matches on word boundaries only, and resolves
+overlapping matches to the longest, ties to the lowest kind, so one mention
+yields one claim whatever order the dictionary is in. A term the lexicon gives
+more than one kind is **abstained** on: nothing in these rules can choose
+between them, so the matcher emits nothing and `accounting.matching.abstained`
+counts the cost, which shows up as a missed item rather than a guess. Every
+claim it emits is positive, because a dictionary observes a word and not an
+absence; the context rules are what withhold one the note contradicts. That is
+why the `occurrence` row of a baseline run removes nothing.
+
+`accounting.matching` reports the lexicon version, how many terms it holds, how
+many claims the matcher emitted and how many terms it abstained on. The
+identities of what ran are in `lineage.rules`.
+
+### Replaying the same predictions
+
+`--replay` scores the same predictions again with the pipeline stopped after
+each stage in turn, and reports `found`, `items`, `wrong_items` and
+`wrong_notes` at every cut under `accounting.replay`. Nothing about the inputs,
+the gold or the predictions changes between cuts: only the stage the pipeline
+stops after. The stages past a cut report `not_run` and pass on what the cut
+left standing, so an ablation's final counts can be read beside the per-stage
+consequences that explain them rather than inferred from them.
+
+On the nine invented notes in `examples/baseline.jsonl` at threshold 0.70:
+
+| Stopped after | Items found | Wrong items | Notes with a wrong draft |
+| --- | ---: | ---: | ---: |
+| `occurrence` | 5 of 7 | 8 | 5 |
+| `context` | 4 of 7 | 1 | 1 |
+| `kinds` | 4 of 7 | 0 | 0 |
+
+The dictionary alone drafts a delayed porridge, a retracted rice, another
+person's coffee, a pet's water, two items inside a quoted instruction and a tea
+towel. The context stage prevents seven of those wrong drafts and costs one real
+item, a tea the writer did have in a clause that also says they skipped
+breakfast. The kind stage removes the tea towel. The threshold costs one further
+real item, a vague `ache` the lexicon is only 0.60 confident in, and the matcher
+abstained on one `ginger`, which is why `found` is 4 of 7 rather than 6.
+
+### Where no rule evidence exists
+
+A run scored `--stage filtered` reports what the scorer's own stages did and
+nothing about what preceded them: `observations` is unavailable, so no
+`understanding` is reported, and so are `context` and `kinds`. An item a filter
+removed upstream appears only as `missed_items`, with no `correct_items_lost`
+anywhere to explain it. That gap is the honest reading. The stage is the
+caller's declaration, and the scorer cannot test it: a pass already pruned
+upstream and handed over as `raw` would be graded as though the model itself
+had produced exactly those observations. Only the baseline, which produces its
+own predictions, has a stage the scorer derives rather than takes on trust.
+
+**Bindings and privacy.** The accounting is bound to the same inputs and rules as
+the metrics beside it: the same notes and prediction digests, the same
+`filters.threshold`, the same `rules.*` identities, and the same `fingerprint`
+over the whole report. It is aggregate only. No identifier, no note text and no
+per-note trace enters it; per-note stage outcomes stay in the private review
+queue, which `--review` writes outside the checkout.
+
 ## Selection and evaluation boundaries
 
 - Separate training, development and independent held-out sources. Use
@@ -164,7 +375,7 @@ uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predi
 ```
 
 This creates `runs/demo-070.json` exclusively. Pick a new name to repeat it.
-The report is `schema_version` 4 and includes aggregate counts with their
+The report is `schema_version` 5 and includes aggregate counts with their
 numerators and denominators, wrong items by reason, the review queue size,
 the gate, timestamp, platform, Python version, project seed, threshold,
 candidate revision and SHA-256 values of both inputs and lockfiles. Add
@@ -216,10 +427,51 @@ the records. An unexpected key is reported as its enclosing block and never
 descended into, whether it appears in one record or in both with different
 values, because the key name could itself be private.
 
-A result exists at four points, and `--stage` declares which one a report
-describes: `raw`, `filtered`, `exported` or `quantized`. The metrics separate
-raw from filtered counts on their own; no scorer can tell an exported or
-quantized artifact from the checkpoint, so the caller states it.
+`--stage` declares what the predictions are, `raw` or `filtered`, and `--build`
+declares what artifact produced them: `native`, `onnx-fp32` or `onnx-int8`. The
+two are independent, and the build is what decides the extra export and
+quantization provenance a decision run must carry, independently of any
+prediction filtering. See [stage accounting](#stage-accounting).
+
+### Evidence by run type
+
+`lineage.run_type` identifies the source of the predictions.
+`lineage.evidence_version` identifies the evidence requirements, currently
+version 1. The scorer records only the rule steps it ran locally.
+
+| Run | `lineage.rules` holds |
+| --- | --- |
+| `rules`, stage `raw` | `version`, `matcher`, `lexicon`, `context`, `kinds` |
+| `trained`, stage `raw` | `context`, `kinds` — the scorer applied these two |
+| `trained`, stage `filtered` | `{}` |
+
+For each local step the scorer computes a digest and checks the corresponding
+`rules.<step>` in the sidecar. It also reports the baseline's lexicon version
+directly from the code. For prefiltered predictions the producer supplies
+`filters.context` and `filters.kinds`. The scorer can check the format of
+these digests but cannot verify which filters ran upstream.
+
+| Evidence | `rules` | `trained` |
+| --- | --- | --- |
+| `data_manifest.*`, `outputs.predictions`, `hardware` | Required | Required |
+| `filters.threshold`, `filters.post_processing` | Required | Required |
+| `rules.label_schema`, `rules.rule_set` | Required | Required |
+| `rules.<step>` for each step the run executed | Required | Required |
+| `filters.context`, `filters.kinds` | Inapplicable | Required when `filtered`, inapplicable when `raw` |
+| `configuration.sha256` | Optional | Required |
+| `checkpoint.*`, `tokenizer.*` | Inapplicable | Required |
+| `epochs`, `configuration.seed`, `training.*`, `training_command` | Inapplicable | Required |
+| `export.*`, `quantization.*` | Inapplicable | Required for a converted build |
+
+A run type the project has no producer for yet is not in this table. An untuned
+reference belongs to [issue 4](https://github.com/Rhovian/sym-model/issues/4)
+and gets its row when that experiment exists, rather than ahead of it.
+
+A sidecar can omit an inapplicable field or mark it `inapplicable`. Marking
+a group covers all its fields, as in `"checkpoint": "inapplicable"` for a
+rules-only baseline. Marking a required field this way leaves a gap. Supplying
+a value for an inapplicable field creates a conflict and the scorer omits
+that value from the published summary.
 
 `--mode exploratory` is the default. It records whatever provenance exists and
 lists the rest under `lineage.missing`, which keeps dev scoring usable while a
@@ -245,10 +497,11 @@ decision run declares the training side separately: `training.revision`,
 `training.uv_lock` and `training.environment`. The scorer cannot verify any of
 them and does not pretend to; it requires them to be stated.
 
-Likewise `filters.post_processing` names only the two filters the scorer
-assumes. The context and kind filters ran upstream, before the CLI saw a
-prediction, so `filters.context` and `filters.kinds` carry their rule digests.
-Without those a record cannot say which filtering produced its numbers.
+Likewise `filters.post_processing` names only the filters the scorer applies
+before the rules, in the order the accounting records them: `confidence`,
+`conflicts`, `occurrence`. Which rule identities a run carries beside them, and
+which upstream filtering it declares instead, is
+[the table above](#evidence-by-run-type).
 
 | Declared field | Checked against |
 | --- | --- |
@@ -257,8 +510,10 @@ Without those a record cannot say which filtering produced its numbers.
 | `data_manifest.split` | `dev`, the only split a research comparison scores |
 | `configuration.seed` | One of the predeclared seeds, by its shape |
 | `filters.threshold` | The `--threshold` the run was scored at |
-| `filters.post_processing` | The occurrence then confidence order the scorer assumes |
+| `filters.post_processing` | The confidence, conflict and occurrence order the scorer applies |
 | `rules.label_schema`, `rules.rule_set` | The digests computed above |
+| `rules.<step>` | The identity this run computed for that step, where it ran one |
+| `filters.context`, `filters.kinds` | Digest format only, for prefiltered predictions |
 | `checkpoint.revision`, `tokenizer.revision` | The candidate's pinned revision, or each other |
 
 The seed is checked against the set the
@@ -275,7 +530,29 @@ have to agree with each other, which keeps the pair intact for a fixture run.
 Those bindings are what tie a record to its own run: an output hash naming
 different predictions, a threshold the filters never used or a rule digest from
 another policy version is a conflict, not a pass. `export` and `quantization`
-are required for a built artifact.
+are required for a converted build.
+
+## Schema 5 and earlier records
+
+Schema 5 replaces the `unfiltered_found`, `unfiltered_recall`,
+`unfiltered_wrong_items` and `unfiltered_wrong_notes` metrics with the
+`accounting` block, splits `--stage` into a prediction stage, a `--build` and a
+run type, and adds the `rules.*` identities the scorer computes for the steps a
+run executed here, beside the `filters.context` and `filters.kinds` an already
+filtered pass still declares. On unchanged inputs, `--stage filtered` (the
+default) preserves final draft results. Raw runs now execute the context
+and kind filters, which can change the drafts and scores.
+
+A saved schema 4 record stays readable as itself and names its own version.
+`python -m sym_model lineage` refuses a pair unless both are schema 5, with
+`rescore both runs`, rather than comparing fields that no longer mean the same
+thing. Re-score the inputs at this revision to compare directly. The rule
+digests moved in any case, so a cross-version comparison could not have reported
+`reproduced`. When updating a sidecar, set `filters.post_processing` to
+`["confidence", "conflicts", "occurrence"]` and declare the build separately
+as `native`, `onnx-fp32` or `onnx-int8`. Keep upstream filter digests only
+for prefiltered predictions. For raw runs, use the local rule digests listed
+under [evidence by run type](#evidence-by-run-type).
 
 **Refusal comes before any effect.** A decision run is checked after the inputs
 are read and before anything is scored or written, so a refused run leaves no
@@ -295,8 +572,11 @@ labels are required but published as digests alone, because a device name can
 identify a machine and a command line or a runtime label can hold a private path
 or a credential; `epochs` is published as a count, with per-epoch losses left in
 private storage. Keep real manifests
-private; [`examples/lineage.json`](../examples/lineage.json) is invented, and
-its bound digests are real so the fixture decision run can be reproduced.
+private; [`examples/lineage.json`](../examples/lineage.json),
+[`examples/baseline-lineage.json`](../examples/baseline-lineage.json) and
+[`examples/raw-lineage.json`](../examples/raw-lineage.json) are invented, and
+their bound digests are real so each fixture decision run can be reproduced: one
+per report path, each carrying only the evidence its own run has.
 
 What the scorer still cannot verify: the sidecar remains a declaration. The
 checkpoint, tokenizer, manifest, configuration, export and quantization digests

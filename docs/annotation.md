@@ -487,13 +487,13 @@ These are proposals, not decisions. None is settled by this guide.
   three are zero for such a run, so an earlier result is still comparable field
   by field, and the run record moves to `schema_version` 4 to say so. A run
   holding an unsettled claim is not comparable with an earlier one and blocks.
-- **Earlier run records.** The comparison command reads `schema_version` 4
-  only, so `python -m sym_model lineage` refuses a pair of saved schema 3
-  records with `expected two aggregate run records`, even two identical clean
-  ones. This is a version boundary rather than a judgment about those numbers.
-  Read an archived record with its own revision's checkout, or re-score its
-  inputs at this revision to obtain schema 4 records and compare those. The
-  rule digests moved in any case, so a cross-version comparison could not have
+- **Earlier run records.** The comparison command reads the current
+  `schema_version` only, 4 at the time of this change, so
+  `python -m sym_model lineage` refuses a pair of saved schema 3 records, even
+  two identical clean ones. This is a version boundary rather than a judgment
+  about those numbers. Read an archived record with its own revision's
+  checkout, or re-score its inputs at this revision and compare those. The rule
+  digests moved in any case, so a cross-version comparison could not have
   reported `reproduced` here.
 - **Label versions.** `POLICY_VERSION` moves to `1.1.0`, so a review report or
   resolution recorded under `1.0.0` is refused by `read_review` and

@@ -107,8 +107,11 @@ dropped and counted, so #22 must check that rule itself. A leading run of
 spaces can leave the first character unreachable from any token, so never
 assume token offsets cover the whole note.
 
-Overlapping windows report the same mention twice. `merge()` collapses only
-identical `(kind, start, end, had)` claims, keeping the best score among them.
+Overlapping windows report the same mention twice. `records.merge` collapses
+only identical `(kind, start, end, had)` claims, keeping the best score among
+them. It sits beside the other mention-identity rules, and
+[the scorer's deduplication stage](protocol.md#stage-accounting) calls the same
+function, so one claim reported twice is one claim on either path.
 Two windows can also *disagree* about one mention, and merging is not where that
 is settled: a window that missed the negation context can be the confident one,
 so neither confidence nor a preference for the positive claim is evidence.

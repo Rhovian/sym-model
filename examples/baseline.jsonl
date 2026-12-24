@@ -1,0 +1,9 @@
+{"id": "delayed", "category": "delayed", "text": "Tea now, porridge tomorrow.", "spans": [{"kind": "drink", "start": 0, "end": 3, "had": true}, {"kind": "food", "start": 9, "end": 17, "assertion": "planned"}]}
+{"id": "correction", "category": "correction", "text": "Rice for breakfast. Actually soup, not rice.", "spans": [{"kind": "food", "start": 0, "end": 4, "assertion": "retracted"}, {"kind": "food", "start": 29, "end": 33, "had": true}, {"kind": "food", "start": 39, "end": 43, "assertion": "absent"}]}
+{"id": "others", "category": "people", "text": "My mum had coffee. The cat had water.", "spans": [{"kind": "drink", "start": 11, "end": 17, "subject": "other", "assertion": "affirmed"}, {"kind": "drink", "start": 31, "end": 36, "subject": "other", "assertion": "affirmed"}]}
+{"id": "quoted", "category": "quoted", "text": "The leaflet says \"take ibuprofen with water\".", "spans": []}
+{"id": "objects", "category": "objects", "text": "Wiped the tea towel, then paracetamol.", "spans": [{"kind": "medication", "start": 26, "end": 37, "had": true}]}
+{"id": "empty", "category": "empty", "text": "Quiet day.", "spans": []}
+{"id": "skipped", "category": "mixed", "text": "I skipped breakfast but had tea.", "spans": [{"kind": "drink", "start": 28, "end": 31, "had": true}]}
+{"id": "vague", "category": "single", "text": "Dull ache all morning.", "spans": [{"kind": "symptom", "start": 5, "end": 9, "had": true}]}
+{"id": "abstain", "category": "mixed", "text": "Ginger with the rice.", "spans": [{"kind": "food", "start": 0, "end": 6, "had": true}, {"kind": "food", "start": 16, "end": 20, "had": true}]}

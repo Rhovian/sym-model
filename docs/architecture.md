@@ -23,15 +23,16 @@ Held-out evaluation runs separately, after the primary build is frozen.
 
 | Boundary | Responsibility |
 | --- | --- |
-| [Record reader](../sym_model/records.py) | Validate labels, check IDs and drop malformed model spans |
+| [Record reader](../sym_model/records.py) | Validate labels, check IDs, drop malformed model spans and collapse identical claims |
+| [Rules](../sym_model/rules.py) | Match the versioned lexicon and withhold a claim the context or the kind contradicts |
 | [Label projections](../sym_model/projections.py) | Map the [annotation policy](annotation.md) to span targets and tagger labels |
 | [Calibration](../sym_model/calibration.py) | Measure agreement between independent annotation passes |
 | [Review](../sym_model/review.py) | Issue seeded queues and reconcile two independent passes |
 | [Freeze](../sym_model/freeze.py) | Gate on review and the duplicate audit, then write the split manifest |
-| [Windows](../sym_model/windows.py) | Split sentences, budget tokens, map offsets back and merge duplicates |
+| [Windows](../sym_model/windows.py) | Split sentences, budget tokens and map offsets back |
 | [Tokenizers](../sym_model/tokenization.py) | Prepare pinned assets and check offsets offline against them |
-| [Scorer](../sym_model/evaluation.py) | Filter, match spans, classify each error and queue it for private review |
-| [Command line](../sym_model/__main__.py) | Read input bytes, hash them, run evaluation and optionally save a record |
+| [Scorer](../sym_model/evaluation.py) | Account for each stage, match spans, classify each error and queue it privately |
+| [Command line](../sym_model/__main__.py) | Read input bytes, hash them, run the baseline or score a pass, and optionally save a record |
 | [ML smoke test](../sym_model/smoke.py) | Exercise training and CPU export with generated token IDs |
 | [Model lock](../models.lock.toml) | Bind the seed, reference, windows and base revisions |
 

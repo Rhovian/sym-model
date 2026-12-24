@@ -1,0 +1,89 @@
+{
+  "_comment": "Invented provenance for the fixture decision run of a trained candidate scored on its raw predictions, so the scorer applied the context and kind rules itself. Digests under checkpoint, tokenizer, configuration, training, export and quantization are placeholders; data_manifest.notes, outputs.predictions and every rules digest are real and bound to examples/notes.jsonl, examples/predictions.jsonl and the code and tables that actually ran. No upstream filtering ran, so filters.context and filters.kinds are absent rather than declared, and the model did the observing, so there is no local matcher or lexicon identity. Keep a real sidecar in private storage.",
+  "checkpoint": {
+    "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
+    "step": 1200,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "tokenizer": {
+    "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
+    "window": 7999,
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "data_manifest": {
+    "split": "dev",
+    "subset": 800,
+    "notes": "2a448ae1dd63f5697b41ed306e7342b75430de7d34195bb998b00515c56c5e5a",
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "epochs": [
+    {
+      "epoch": 1,
+      "train_loss": 0.91,
+      "dev_loss": 0.74
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.52,
+      "dev_loss": 0.61
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.38,
+      "dev_loss": 0.66
+    }
+  ],
+  "configuration": {
+    "supervision": "absent_events",
+    "seed": 1729,
+    "selected_epoch": 2,
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "training": {
+    "revision": "2ead3d77e6b9a10a56042ab6f1913922c73dd93e",
+    "uv_lock": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "environment": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "filters": {
+    "threshold": 0.7,
+    "post_processing": [
+      "confidence",
+      "conflicts",
+      "occurrence"
+    ]
+  },
+  "rules": {
+    "label_schema": "60ae2a2d41744d3846d4392f65671db9851e3d9fd315b1029f328964fd91fd40",
+    "rule_set": "0a950997e995707b9c62a78cac621f602756e9f5b99d92e32b280d8550976430",
+    "context": "80c7a864259a0964b2d5d41e2e7a30d2e8ac0681a8825c87ee7ad16ccb1022bb",
+    "kinds": "b0e2d4e10c8f0aeef9f797b2d80a07eff2622e1d1a4ae084b408a81a587f57cc"
+  },
+  "hardware": {
+    "device": "cpu",
+    "platform": "Darwin",
+    "machine": "arm64",
+    "threads": 4
+  },
+  "training_command": [
+    "uv",
+    "run",
+    "--locked",
+    "--extra",
+    "ml",
+    "python",
+    "-m",
+    "sym_model.smoke"
+  ],
+  "outputs": {
+    "predictions": "658da9959d229deeca26de3288f6fc735c30309a5b79033bfb28cb91a7366118"
+  },
+  "export": {
+    "runtime": "onnxruntime 1.28.0",
+    "opset": 20,
+    "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "quantization": {
+    "method": "dynamic int8",
+    "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+  }
+}
