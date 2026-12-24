@@ -6,6 +6,10 @@ checkout. Ignored files stay behind when Niles creates a worktree.
 
 - Scope work to one issue. Issues 1, 2 and 3 can start independently with
   fixtures. Coordinate changes to the reader and shared formats.
+- When a PR completes an issue, put `Closes #123` in the PR description
+  with the actual issue number so GitHub closes it automatically on merge
+  into `main`. Repeat the keyword for each completed issue. Use `Refs #123`
+  for partial work and put the closing keyword in the final PR to `main`.
 - Follow [Contributing](CONTRIBUTING.md) for local checks and privacy.
   Keep unit tests offline and lightweight. Run the CPU smoke check after
   changes to ML dependencies or export behavior.
