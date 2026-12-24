@@ -416,10 +416,9 @@ class EvaluationTest(unittest.TestCase):
         cut = flow(evaluate(PRESENT, drafts(TEA), 0.5, stage="raw", cutoff="confidence"))
         self.assertEqual([cut[stage] for stage in ("confidence", "kinds")], [(1, 1, 0, 0, 0)] * 2)
         for refused in ("drafts", "context"):
-            with self.subTest(cutoff=refused):
-                # `context` only runs on a raw pass, so it is no cut point here.
-                with self.assertRaises(RecordError):
-                    evaluate(PRESENT, drafts(TEA), 0.5, cutoff=refused)
+            # `context` only runs on a raw pass, so it is no cut point here.
+            with self.subTest(cutoff=refused), self.assertRaises(RecordError):
+                evaluate(PRESENT, drafts(TEA), 0.5, cutoff=refused)
 
     def test_invalid_threshold(self) -> None:
         for threshold in (-0.1, 1.01, float("nan")):
