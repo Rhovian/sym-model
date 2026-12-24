@@ -5,6 +5,8 @@ from pathlib import Path
 from sym_model import SEED
 from sym_model.evaluation import PENDING, REASONS
 from sym_model.lineage import (
+    EVIDENCE_VERSION,
+    INAPPLICABLE,
     POST_PROCESSING,
     RECORD_FIELDS,
     REPLICATE_SEEDS,
@@ -14,6 +16,7 @@ from sym_model.lineage import (
     changed,
     conflicts,
     describe,
+    executed,
     fingerprint,
     is_record,
     label_schema,
@@ -22,24 +25,32 @@ from sym_model.lineage import (
     summary,
 )
 from sym_model.projections import ORDERED_KINDS, POLICY_VERSION, TAGGER_LABELS
-from sym_model.records import KINDS, MAX_CHARS
+from sym_model.records import KINDS, MAX_CHARS, RecordError
+from sym_model.rules import LEXICON_VERSION
 
 HEX = "a" * 64
 REV = "b" * 40
-# Every path a decision run must carry, named rather than derived from `missing`.
+#: What a baseline publishes under `lineage.rules`, in order.
+BASELINE_STEPS = ("version", "matcher", "lexicon", "context", "kinds")
+# Every path a filtered trained decision run must carry, named in the order the
+# table emits rather than derived from `missing`, so dropping a required path or
+# reordering the table is still caught.
 REQUIRED = tuple(
     f"run.{path}"
     for group, fields in (
+        ("data_manifest", ("split", "sha256", "notes")),
+        ("filters", ("threshold", "post_processing")),
+        ("rules", ("label_schema", "rule_set")),
+        ("", ("hardware",)),
+        ("outputs", ("predictions",)),
+        # Upstream filtering, which this stage declares and no local step matches.
+        ("filters", ("context", "kinds")),
         ("checkpoint", ("revision", "sha256")),
         ("tokenizer", ("revision", "sha256")),
-        ("data_manifest", ("split", "sha256", "notes")),
         ("", ("epochs",)),
         ("configuration", ("seed", "sha256")),
-        ("filters", ("threshold", "post_processing", "context", "kinds")),
         ("training", ("revision", "uv_lock", "environment")),
-        ("rules", ("label_schema", "rule_set")),
-        ("", ("hardware", "training_command")),
-        ("outputs", ("predictions",)),
+        ("", ("training_command",)),
     )
     for path in (f"{group}.{f}" if group else f for f in fields)
 )
@@ -56,12 +67,8 @@ def sidecar(**changes: object) -> dict[str, object]:
         "data_manifest": {"split": "dev", "sha256": HEX, "notes": HEX},
         "epochs": [{"epoch": 1, "dev_loss": 0.5}],
         "configuration": {"seed": 1729, "sha256": HEX},
-        "filters": {
-            "threshold": 0.7,
-            "post_processing": POST_PROCESSING,
-            "context": HEX,
-            "kinds": HEX,
-        },
+        "filters": dict.fromkeys(("context", "kinds"), HEX)
+        | {"threshold": 0.7, "post_processing": POST_PROCESSING},
         "training": {"revision": REV, "uv_lock": HEX, "environment": HEX},
         "rules": {"label_schema": HEX, "rule_set": HEX},
         "hardware": {"device": "cpu", "platform": "Darwin", "machine": "arm64"},
@@ -71,6 +78,22 @@ def sidecar(**changes: object) -> dict[str, object]:
     return {**run, **changes}
 
 
+#: A filtered trained run's lineage block, hoisted so a fixture can vary one
+#: field without indexing a value `dict[str, object]` has widened to `object`.
+LINEAGE: dict[str, object] = {
+    **dict.fromkeys(("label_schema", "rule_set"), HEX),
+    "mode": "decision",
+    "stage": "filtered",
+    "build": "onnx-int8",
+    "run_type": "trained",
+    "evidence_version": EVIDENCE_VERSION,
+    # A filtered pass executed no rule step here, so it publishes none.
+    "rules": {},
+    "post_processing": POST_PROCESSING,
+    "run": {"sha256": HEX},
+    "missing": [],
+    "conflicts": [],
+}
 RECORD: dict[str, object] = {
     "schema_version": SCHEMA_VERSION,
     "created_at": "2026-12-23T00:00:00+00:00",
@@ -84,16 +107,9 @@ RECORD: dict[str, object] = {
     "threshold": 0.7,
     "dropped_invalid_predictions": 0,
     "sha256": dict.fromkeys(SUBFIELDS["sha256"], HEX),
-    "lineage": {
-        **dict.fromkeys(("label_schema", "rule_set"), HEX),
-        "mode": "decision",
-        "stage": "quantized",
-        "post_processing": POST_PROCESSING,
-        "run": {"sha256": HEX},
-        "missing": [],
-        "conflicts": [],
-    },
+    "lineage": LINEAGE,
     "metrics": {"notes": 3, "recall": 1.0, "gate": "undecided"},
+    "accounting": {"stages": [], "matching": None, "understanding": None, "replay": None},
     "fingerprint": HEX,
 }
 
@@ -103,24 +119,24 @@ def report(**fields: object) -> dict[str, object]:
 
 
 class ProvenanceTest(unittest.TestCase):
-    def test_decision_fields_follow_the_stage_and_reject_placeholders(self) -> None:
+    def test_decision_fields_follow_the_build_and_reject_placeholders(self) -> None:
         # Defects: a quantized score recorded without export provenance, and a
-        # truthy placeholder or a dropped nested hash passing as evidence.
+        # truthy placeholder or a dropped nested hash passing as evidence. The
+        # required provenance follows the build, never the prediction stage.
         placeholders = dict.fromkeys(sidecar(), "recorded")
         cases: tuple[tuple[str, object, str | None, tuple[str, ...]], ...] = (
-            ("filtered", sidecar(), "abc", ()),
-            ("raw", sidecar(), "abc", ()),
-            ("exported", sidecar(), "abc", ("run.export.runtime", "run.export.sha256")),
-            ("quantized", {**sidecar(), **BUILD}, "abc", ()),
+            ("native", sidecar(), "abc", ()),
+            ("onnx-fp32", sidecar(), "abc", ("run.export.runtime", "run.export.sha256")),
+            ("onnx-int8", {**sidecar(), **BUILD}, "abc", ()),
             # A clean commit is itself provenance, so a dirty tree cannot decide.
-            ("quantized", {**sidecar(), **BUILD}, None, ("source_revision",)),
+            ("onnx-int8", {**sidecar(), **BUILD}, None, ("source_revision",)),
             # Every placeholder is rejected. The expected gaps are named here, not
             # computed by `missing`, so dropping a required path is still caught.
-            ("filtered", placeholders, "abc", REQUIRED),
-            ("filtered", {}, "abc", REQUIRED),
-            ("filtered", sidecar(epochs=[]), "abc", ("run.epochs",)),
+            ("native", placeholders, "abc", REQUIRED),
+            ("native", {}, "abc", REQUIRED),
+            ("native", sidecar(epochs=[]), "abc", ("run.epochs",)),
             (
-                "filtered",
+                "native",
                 sidecar(configuration={"sha256": HEX}),
                 "abc",
                 ("run.configuration.seed",),
@@ -128,31 +144,165 @@ class ProvenanceTest(unittest.TestCase):
             # The matrix fixes two finalist replicates, so both record without
             # touching the lock, and an undeclared seed stays a gap.
             *(
-                ("filtered", sidecar(configuration={"seed": seed, "sha256": HEX}), "abc", ())
+                ("native", sidecar(configuration={"seed": seed, "sha256": HEX}), "abc", ())
                 for seed in (SEED, *REPLICATE_SEEDS)
             ),
             (
-                "filtered",
+                "native",
                 sidecar(configuration={"seed": 4096, "sha256": HEX}),
                 "abc",
                 ("run.configuration.seed",),
             ),
-            ("filtered", sidecar(checkpoint={"revision": REV}), "abc", ("run.checkpoint.sha256",)),
+            ("native", sidecar(checkpoint={"revision": REV}), "abc", ("run.checkpoint.sha256",)),
             (
-                "filtered",
+                "native",
                 sidecar(data_manifest={"split": "sealed", "sha256": HEX, "notes": HEX}),
                 "abc",
                 ("run.data_manifest.split",),
             ),
         )
-        for stage, run, revision, gaps in cases:
-            with self.subTest(stage=stage, revision=revision):
-                self.assertEqual(missing(stage, run, revision), gaps)
+        for build, run, revision, gaps in cases:
+            with self.subTest(build=build, revision=revision):
+                self.assertEqual(missing("trained", "filtered", build, run, revision), gaps)
         # Exploratory scoring records the gaps once instead of refusing.
         described = describe(
-            mode="exploratory", stage="filtered", run={}, revision=None, bindings={}
+            mode="exploratory",
+            stage="filtered",
+            build="native",
+            run_type="trained",
+            rules={},
+            run={},
+            revision=None,
+            bindings={},
         )
         self.assertEqual(described["missing"], ["source_revision", *REQUIRED])
+
+    def test_evidence_follows_the_steps_a_run_actually_executed(self) -> None:
+        # The defect this exists for: binding and publishing the local matcher,
+        # lexicon and rule hashes on every run, including runs where none of
+        # those executed, which manufactures provenance to satisfy the schema.
+        # Also pinned: a baseline forced to invent a checkpoint or a training
+        # history it has none of, the same run passing while it names one
+        # anyway, and a producer waiving required evidence by relabelling it.
+        shapes: dict[tuple[str, str], tuple[str, ...]] = {
+            ("rules", "raw"): BASELINE_STEPS,
+            ("trained", "raw"): ("context", "kinds"),
+            ("trained", "filtered"): (),
+        }
+        for (run_type, stage), fields in shapes.items():
+            with self.subTest(run_type=run_type, stage=stage):
+                identity = executed(run_type, stage)
+                self.assertEqual(tuple(identity), fields)
+                # Each step is identified apart, so a changed table moves one.
+                digests = [d for step, d in identity.items() if step != "version"]
+                self.assertEqual(len(set(digests)), len(digests))
+                for digest in digests:
+                    self.assertRegex(digest, r"^[0-9a-f]{64}$")
+                if fields:
+                    self.assertEqual(identity["context"], executed("trained", "raw")["context"])
+        self.assertEqual(executed("rules", "raw")["version"], LEXICON_VERSION)
+        # No run of that shape exists, so no identity is produced for one.
+        with self.assertRaises(RecordError):
+            executed("rules", "filtered")
+
+        base: dict[str, object] = {
+            "data_manifest": {"split": "dev", "sha256": HEX, "notes": HEX},
+            "hardware": {"device": "cpu", "platform": "Darwin", "machine": "arm64"},
+            "outputs": {"predictions": HEX},
+        }
+        rules: dict[str, object] = {
+            **base,
+            "filters": {"threshold": 0.7, "post_processing": POST_PROCESSING},
+            "rules": dict.fromkeys(
+                ("label_schema", "rule_set", "matcher", "lexicon", "context", "kinds"), HEX
+            ),
+            # One sentinel marks a whole group, and the optional column is
+            # checked where it is present rather than required.
+            **dict.fromkeys(("checkpoint", "tokenizer", "epochs", "training"), INAPPLICABLE),
+            "training_command": INAPPLICABLE,
+            "configuration": {"seed": INAPPLICABLE, "sha256": HEX},
+        }
+        self.assertEqual(missing("rules", "raw", "native", rules, REV), ())
+        # Each run's own gap list, named rather than derived: a rules run
+        # needs no checkpoint, a raw pass no upstream filter digest, and a
+        # filtered pass no local rule identity.
+        self.assertEqual(
+            missing("rules", "raw", "native", base, REV),
+            (
+                "run.filters.threshold",
+                "run.filters.post_processing",
+                "run.rules.label_schema",
+                "run.rules.rule_set",
+                "run.rules.matcher",
+                "run.rules.lexicon",
+                "run.rules.context",
+                "run.rules.kinds",
+            ),
+        )
+        # Evidence a run has no step for contradicts it, in both directions: a
+        # rules-only baseline naming a checkpoint, a filtered pass naming a
+        # local rule identity, and a raw pass naming an upstream filter.
+        for name, run_type, stage, extra, named in (
+            (
+                "a baseline with a checkpoint",
+                "rules",
+                "raw",
+                {"checkpoint": {"revision": REV}},
+                ("run.checkpoint.revision",),
+            ),
+            (
+                "a filtered pass with local rules",
+                "trained",
+                "filtered",
+                {"rules": {"label_schema": HEX, "rule_set": HEX, "context": HEX}},
+                ("run.rules.context",),
+            ),
+            (
+                "a raw pass with upstream filters",
+                "trained",
+                "raw",
+                {"filters": {"threshold": 0.7, "post_processing": POST_PROCESSING, "kinds": HEX}},
+                ("run.filters.kinds",),
+            ),
+            # A build with no conversion step has no export or quantization
+            # either. Barring only this build's own paths would never look.
+            (
+                "a native build with an export",
+                "trained",
+                "filtered",
+                {"export": {"runtime": "onnxruntime 1.28.0", "sha256": HEX}},
+                ("run.export.runtime", "run.export.sha256"),
+            ),
+        ):
+            with self.subTest(name):
+                run = {**(rules if run_type == "rules" else sidecar()), **extra}
+                self.assertEqual(conflicts(run_type, stage, "native", run, {}), named)
+        # Nothing a run has no step for reaches a published summary either.
+        published = summary("trained", "filtered", "native", {**sidecar(), "rules": {"kinds": HEX}})
+        assert published is not None
+        self.assertNotIn("rules.kinds", published)
+        # Marking required evidence inapplicable is a gap, not an exemption.
+        waived = {**rules, "outputs": {"predictions": INAPPLICABLE}}
+        self.assertEqual(
+            missing("rules", "raw", "native", waived, REV), ("run.outputs.predictions",)
+        )
+
+    def test_an_earlier_lexicon_version_stays_comparable_and_is_named(self) -> None:
+        # Defect: refusing a record from an earlier lexicon, which would make a
+        # baseline result uncomparable the moment a term is added instead of
+        # reporting which field moved.
+        def baseline(version: str) -> dict[str, object]:
+            """A rules-only run record whose lexicon carries the given version."""
+            rules = {**dict.fromkeys(BASELINE_STEPS, HEX), "version": version}
+            lineage = {**LINEAGE, "stage": "raw", "build": "native", "run_type": "rules"}
+            return {**RECORD, "lineage": {**lineage, "rules": rules}}
+
+        current, older = baseline(LEXICON_VERSION), baseline("0.0.9")
+        for record in (current, older):
+            self.assertTrue(is_record(record))
+        self.assertEqual(changed(current, older), ["lineage.rules.version"])
+        # A version that is not a version at all is still refused.
+        self.assertFalse(is_record(baseline("latest")))
 
     def test_declared_evidence_must_match_the_run_scored(self) -> None:
         # Defect: an output hash, threshold or rule digest naming a different run.
@@ -163,28 +313,31 @@ class ProvenanceTest(unittest.TestCase):
             "filters.post_processing": POST_PROCESSING,
             "rules.rule_set": HEX,
         }
-        self.assertEqual(conflicts("filtered", sidecar(), bindings), ())
         # The lock pairs each model revision with its tokenizer revision, so a
         # diverged pair is a conflict even when both are well formed.
         paired: dict[str, object] = {"checkpoint.revision": REV, "tokenizer.revision": REV}
-        self.assertEqual(conflicts("filtered", sidecar(), paired), ())
-        self.assertEqual(
-            conflicts("filtered", sidecar(tokenizer={"revision": "c" * 40, "sha256": HEX}), paired),
-            ("run.tokenizer.revision",),
-        )
-        self.assertEqual(
-            conflicts("filtered", sidecar(outputs={"predictions": "c" * 64}), bindings),
-            ("run.outputs.predictions",),
-        )
-        self.assertEqual(
-            conflicts(
-                "filtered", sidecar(filters={"threshold": 0.5, "post_processing": []}), bindings
+        divergent = {"revision": "c" * 40, "sha256": HEX}
+        cases: tuple[tuple[object, dict[str, object], tuple[str, ...]], ...] = (
+            (sidecar(), bindings, ()),
+            (sidecar(), paired, ()),
+            (sidecar(tokenizer=divergent), paired, ("run.tokenizer.revision",)),
+            (sidecar(outputs={"predictions": "c" * 64}), bindings, ("run.outputs.predictions",)),
+            # The empty post-processing list is a gap, not a conflict.
+            (
+                sidecar(filters={"threshold": 0.5, "post_processing": []}),
+                bindings,
+                ("run.filters.threshold",),
             ),
-            ("run.filters.threshold",),  # the empty list is a gap, not a conflict
+            # A field that is absent is reported as missing, never as agreeing.
+            ({}, bindings, ()),
+            # A binding with no shape on this run is ignored, not raised on.
+            (sidecar(), {"rules.version": "0.1.0"}, ()),
         )
-        # A field that is absent is reported as missing, never as agreeing.
-        self.assertEqual(conflicts("filtered", {}, bindings), ())
-        self.assertIn("run.outputs.predictions", missing("filtered", {}, "abc"))
+        for run, declared, named in cases:
+            with self.subTest(named=named):
+                self.assertEqual(conflicts("trained", "filtered", "native", run, declared), named)
+        gaps = missing("trained", "filtered", "native", {}, "abc")
+        self.assertIn("run.outputs.predictions", gaps)
 
     def test_only_safe_values_are_published(self) -> None:
         # Defect: note text, an identifier, a private path or a credential copied
@@ -194,13 +347,13 @@ class ProvenanceTest(unittest.TestCase):
             training_command=private,
             data_manifest={"split": "dev", "sha256": HEX, "notes": HEX, "writer": "w-0031"},
         )
-        published = summary("filtered", run)
+        published = summary("trained", "filtered", "native", run)
         assert published is not None
         rendered = canonical(published)
         for secret in ("/Users/secret", "token=abc123", "w-0031", "writer", "supervision"):
             self.assertNotIn(secret, rendered)
         # Required free text survives as a digest, so private storage still matches.
-        again = summary("raw", run)
+        again = summary("trained", "filtered", "onnx-fp32", run)
         assert again is not None
         self.assertEqual(published["training_command"], again["training_command"])
         self.assertNotEqual(published["training_command"], private)
@@ -209,8 +362,9 @@ class ProvenanceTest(unittest.TestCase):
         for bad in ("/Users/secret/key.pem", "tok=abc123", "onnx\nruntime", "x" * 65, ""):
             with self.subTest(label=bad[:12]):
                 built = {**run, **BUILD, "export": {"runtime": bad, "sha256": HEX}}
-                self.assertIn("run.export.runtime", missing("exported", built, "abc"))
-        shown = summary("quantized", {**run, **BUILD})
+                gaps = missing("trained", "filtered", "onnx-fp32", built, "abc")
+                self.assertIn("run.export.runtime", gaps)
+        shown = summary("trained", "filtered", "onnx-int8", {**run, **BUILD})
         assert shown is not None
         for path, group, field in (
             ("export.runtime", "export", "runtime"),
@@ -219,7 +373,7 @@ class ProvenanceTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertNotEqual(shown[path], BUILD[group][field])
         self.assertEqual(published["configuration.seed"], 1729)
-        self.assertIsNone(summary("filtered", "not an object"))
+        self.assertIsNone(summary("trained", "filtered", "native", "not an object"))
 
     def test_digests_cover_the_constants_and_the_rule_sources(self) -> None:
         # Defect: a rule digest over constants alone, which leaves a changed word
@@ -252,7 +406,7 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual(fingerprint(first), fingerprint(report(created_at="now")))
         self.assertEqual(changed(first, report(sha256={"notes": "b"})), ["sha256.notes"])
         self.assertEqual(changed(first, report(lineage={"rule_set": "s"})), ["lineage.rule_set"])
-        # Both build stages declare the export paths; a changed one is named once.
+        # Both converted builds declare the export paths; a changed one is named once.
         built = report(lineage={"run": {"export.sha256": "a"}})
         self.assertEqual(
             changed(built, report(lineage={"run": {"export.sha256": "b"}})),
@@ -299,6 +453,13 @@ class ProvenanceTest(unittest.TestCase):
             real | {"source_revision": "dirty"},
             real | {"lineage": {**lineage, "mode": "approved"}},
             real | {"lineage": {**lineage, "stage": 1}},
+            real | {"lineage": {**lineage, "build": "int8"}},
+            real | {"lineage": {**lineage, "run_type": "untuned"}},
+            # A filtered pass executed no rule step, so naming one is not a record.
+            real | {"lineage": {**lineage, "rules": {"matcher": HEX}}},
+            # A record with no stage accounting at all is not a schema 5 record.
+            real | {"accounting": {}},
+            real | {"accounting": 1},
             real | {"lineage": {**lineage, "rule_set": 1}},
             real | {"lineage": {**lineage, "label_schema": "stale"}},
             real | {"lineage": {**lineage, "missing": 1}},

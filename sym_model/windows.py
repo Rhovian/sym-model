@@ -6,10 +6,10 @@ re-encodes the note: every window is a verbatim slice of the text it was given.
 """
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from .records import Prediction, RecordError, Span, word
+from .records import RecordError, word
 
 # Offsets of each token in a string, as a fast tokenizer's `offset_mapping`
 # reports them with `add_special_tokens=False`.
@@ -174,30 +174,3 @@ def recovers(window: Window, text: str, offsets: Offsets, span: tuple[int, int])
             if found[1] >= span[1]:
                 break  # Widening the run further only overshoots the end.
     return False
-
-
-def merge(hits: Iterable[Prediction]) -> list[Prediction]:
-    """Drop duplicates from overlapping windows, keeping one hit per claim.
-
-    Only an identical `(kind, start, end, had)` claim collapses, to its best
-    score. A phrase that repeats keeps one hit per occurrence, so overlapping a
-    labeled absence is never treated as the same event as a later present
-    mention.
-
-    Two windows can disagree about one mention, and merging is not where that is
-    settled. A window that missed the negation context can be the confident one,
-    but dropping either hit here would hand a consumer a different answer from
-    the one the same hits give when supplied directly to the scorer. Both claims
-    therefore survive, and `records.contradictions` resolves the conflict once
-    for both paths. See
-    [the window contract](../docs/tokenization.md#mapping-back-and-removing-duplicates).
-    """
-    best: dict[tuple[Span, bool], Prediction] = {}
-    for hit in hits:
-        current = best.get((hit.span, hit.had))
-        if current is None or hit.score > current.score:
-            best[hit.span, hit.had] = hit
-    return sorted(
-        best.values(),
-        key=lambda hit: (hit.span.start, hit.span.end, hit.span.kind, not hit.had),
-    )

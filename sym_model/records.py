@@ -158,6 +158,34 @@ def contradictions(predictions: Iterable[Prediction]) -> dict[tuple[int, int], S
     }
 
 
+def merge(hits: Iterable[Prediction]) -> list[Prediction]:
+    """Drop duplicates from overlapping windows, keeping one hit per claim.
+
+    Only an identical `(kind, start, end, had)` claim collapses, to its best
+    score. A phrase that repeats keeps one hit per occurrence, so overlapping a
+    labeled absence is never treated as the same event as a later present
+    mention. One claim reported twice is one claim wherever it came from, so the
+    window path and the scorer's deduplication stage share this definition.
+
+    Two windows can disagree about one mention, and merging is not where that is
+    settled. A window that missed the negation context can be the confident one,
+    but dropping either hit here would hand a consumer a different answer from
+    the one the same hits give when supplied directly to the scorer. Both claims
+    therefore survive, and `records.contradictions` resolves the conflict once
+    for both paths. See
+    [the window contract](../docs/tokenization.md#mapping-back-and-removing-duplicates).
+    """
+    best: dict[tuple[Span, bool], Prediction] = {}
+    for hit in hits:
+        current = best.get((hit.span, hit.had))
+        if current is None or hit.score > current.score:
+            best[hit.span, hit.had] = hit
+    return sorted(
+        best.values(),
+        key=lambda hit: (hit.span.start, hit.span.end, hit.span.kind, not hit.had),
+    )
+
+
 def word(char: str) -> bool:
     """A character a mention may begin or end on. Shared with the window code."""
     return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")

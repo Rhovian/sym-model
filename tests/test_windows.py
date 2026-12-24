@@ -2,14 +2,13 @@ import os
 import re
 import unittest
 
-from sym_model.records import Prediction, RecordError, Span, word
+from sym_model.records import Prediction, RecordError, Span, merge, word
 from sym_model.tokenization import fixture
 from sym_model.windows import (
     CUT_OVERLAP,
     Offsets,
     budget,
     locate,
-    merge,
     recovers,
     sentences,
     windows,

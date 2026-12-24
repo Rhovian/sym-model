@@ -1,4 +1,4 @@
-"""Validate invented JSONL and score supplied dev predictions without model access."""
+"""Validate invented JSONL, run the rules baseline and score dev predictions offline."""
 
 import argparse
 import dataclasses
@@ -11,22 +11,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import CANDIDATES, SEED
-from .evaluation import evaluate
+from .evaluation import APPLIED, FILTERS, STAGES, evaluate
 from .lineage import (
+    BUILDS,
     MODES,
     POST_PROCESSING,
     SCHEMA_VERSION,
-    STAGES,
     at,
     canonical,
     changed,
     describe,
+    executed,
     fingerprint,
     is_record,
     label_schema,
     rule_set,
 )
-from .records import RecordError, read_notes, read_predictions
+from .records import Prediction, RecordError, read_notes, read_predictions
+from .rules import LEXICON, LEXICON_VERSION, observe
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,6 +68,31 @@ def load_json(path: Path) -> object:
     return value
 
 
+def _as_jsonl(predictions: dict[str, list[Prediction]]) -> bytes:
+    """The matcher's own output, in the prediction format, so a baseline run
+    hashes and reproduces exactly like a supplied pass."""
+    return "".join(
+        json.dumps(
+            {
+                "id": key,
+                "spans": [
+                    {
+                        "kind": claim.span.kind,
+                        "start": claim.span.start,
+                        "end": claim.span.end,
+                        "had": claim.had,
+                        "score": claim.score,
+                    }
+                    for claim in claims
+                ],
+            },
+            sort_keys=True,
+        )
+        + "\n"
+        for key, claims in predictions.items()
+    ).encode()
+
+
 def read_lineage(path: Path | None) -> dict[str, object] | None:
     """Read the sidecar holding provenance the scorer cannot observe."""
     if path is None:
@@ -79,6 +106,14 @@ def read_lineage(path: Path | None) -> dict[str, object] | None:
 def run(args: argparse.Namespace) -> dict[str, object]:
     if args.command == "lineage":
         records = [load_json(path) for path in args.records]
+        # A record from an earlier schema is identifiable rather than mute: it
+        # says which version it is, and only its own revision's checkout reads
+        # it. Rescore its inputs here to compare the numbers directly.
+        if any(
+            isinstance(record, dict) and record.get("schema_version") != SCHEMA_VERSION
+            for record in records
+        ):
+            raise RecordError(f"rescore both runs, this checkout reads schema {SCHEMA_VERSION}")
         if not all(is_record(record) for record in records):
             raise RecordError("expected two aggregate run records")
         before, after = (record for record in records if isinstance(record, dict))
@@ -103,8 +138,25 @@ def run(args: argparse.Namespace) -> dict[str, object]:
     if args.command == "validate":
         return {"notes": len(notes), "sha256": digest(gold)}
 
-    outputs = args.predictions.read_bytes()
-    predictions, dropped = read_predictions(outputs, notes)
+    if args.command == "baseline":
+        # The matcher reads note text and nothing else, so these predictions are
+        # the raw observations by construction rather than by declaration.
+        matched = {key: observe(note.text) for key, note in notes.items()}
+        predictions = {key: claims for key, (claims, _) in matched.items()}
+        dropped, stage, build, run_type = 0, "raw", "native", "rules"
+        matching: dict[str, object] | None = {
+            "lexicon_version": LEXICON_VERSION,
+            "terms": len(LEXICON),
+            "matched": sum(len(claims) for claims in predictions.values()),
+            # A term the lexicon gives more than one kind, emitted as nothing.
+            "abstained": sum(count for _, count in matched.values()),
+        }
+        outputs = _as_jsonl(predictions)
+    else:
+        outputs = args.predictions.read_bytes()
+        predictions, dropped = read_predictions(outputs, notes)
+        stage, matching = args.stage, None
+        build, run_type = args.build, "trained"
     candidate = CANDIDATES.get(args.candidate)
     revision = source_revision()
     supplied = read_lineage(args.lineage)
@@ -114,6 +166,10 @@ def run(args: argparse.Namespace) -> dict[str, object]:
     # Fields the scorer can check itself, bound to the run actually being scored.
     # The seed is checked against the declared set by its shape, so a finalist
     # replicate records without touching the lock.
+    # Only the rule steps this run executed here. An upstream filter has no local
+    # identity to compare with, so it is shape-checked as a producer declaration
+    # and never appears as a binding.
+    identity = executed(run_type, stage)
     bindings: dict[str, object] = {
         "data_manifest.notes": digest(gold),
         "outputs.predictions": digest(outputs),
@@ -122,12 +178,18 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         "filters.post_processing": POST_PROCESSING,
         "rules.label_schema": label_schema(),
         "rules.rule_set": rule_set(),
+        # Computed from the code and tables that ran, so a sidecar naming another
+        # matcher, lexicon or cue table is a conflict rather than a declaration.
+        **{f"rules.{step}": value for step, value in identity.items() if step != "version"},
         "checkpoint.revision": pinned,
         "tokenizer.revision": pinned,
     }
     provenance = describe(
         mode=args.mode,
-        stage=args.stage,
+        stage=stage,
+        build=build,
+        run_type=run_type,
+        rules=identity,
         run=supplied,
         revision=revision,
         bindings=bindings,
@@ -146,7 +208,35 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         ]
         raise RecordError(f"decision run {', '.join(faults)}")
 
-    scores = evaluate(notes, predictions, args.threshold, dropped=dropped)
+    scores = evaluate(
+        notes, predictions, args.threshold, dropped=dropped, stage=stage, matching=matching
+    )
+    # The same predictions replayed with the pipeline stopped after each stage,
+    # so the final counts at every cut are measured rather than inferred from
+    # the accounting beside them. Nothing about the inputs changes between cuts.
+    cuts = [cut for cut in APPLIED if stage == "raw" or cut not in FILTERS]
+    replay = (
+        [
+            {
+                "stop_after": cut,
+                **{
+                    field: evaluate(
+                        notes,
+                        predictions,
+                        args.threshold,
+                        dropped=dropped,
+                        stage=stage,
+                        cutoff=cut,
+                    ).metrics[field]
+                    for field in ("found", "items", "wrong_items", "wrong_notes")
+                },
+            }
+            for cut in cuts
+        ]
+        if args.replay
+        else None
+    )
+    scores.accounting["replay"] = replay
     if args.review:
         # Note ids and offsets. The caller chose a path outside the checkout.
         with args.review.open("x", encoding="utf-8") as file:
@@ -172,6 +262,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         "dropped_invalid_predictions": dropped,
         "lineage": provenance,
         "metrics": scores.metrics,
+        # What each stage received, emitted and cost, aggregate only.
+        "accounting": scores.accounting,
     }
     report["fingerprint"] = fingerprint(report)
     if args.record:
@@ -193,13 +285,24 @@ def main() -> None:
     score = commands.add_parser("evaluate", help="score supplied dev predictions")
     score.add_argument("notes", type=Path)
     score.add_argument("predictions", type=Path)
-    score.add_argument("--threshold", type=float, required=True)
     score.add_argument("--candidate", choices=["fixture", *CANDIDATES], required=True)
-    score.add_argument("--mode", choices=MODES, default="exploratory")
-    score.add_argument("--stage", choices=STAGES, default="filtered")
-    score.add_argument("--lineage", type=Path, metavar="PATH", help="run provenance sidecar")
-    score.add_argument("--record", metavar="NAME", help="write a new aggregate report under runs/")
-    score.add_argument("--review", type=Path, metavar="PATH", help="write the queue to PATH")
+    score.add_argument("--stage", choices=STAGES, default="filtered", help="what was supplied")
+    score.add_argument("--build", choices=BUILDS, default="native", help="what ran inference")
+    rules = commands.add_parser("baseline", help="run the deterministic rules baseline")
+    rules.add_argument("notes", type=Path)
+    # The dictionary is the candidate, so there is nothing to choose.
+    rules.set_defaults(candidate="rules")
+    for scored in (score, rules):
+        scored.add_argument("--threshold", type=float, required=True)
+        scored.add_argument("--mode", choices=MODES, default="exploratory")
+        scored.add_argument("--lineage", type=Path, metavar="PATH", help="run provenance sidecar")
+        scored.add_argument("--record", metavar="NAME", help="write a report under runs/")
+        scored.add_argument("--review", type=Path, metavar="PATH", help="write the queue to PATH")
+        scored.add_argument(
+            "--replay",
+            action="store_true",
+            help="also score the same predictions with the pipeline stopped after each stage",
+        )
     compare = commands.add_parser("lineage", help="compare two aggregate run records")
     compare.add_argument("records", type=Path, nargs=2)
     args = parser.parse_args()

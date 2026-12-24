@@ -1,0 +1,80 @@
+{
+  "_comment": "Invented provenance for the fixture decision run of a trained candidate scored on its raw predictions, so the scorer applied the context and kind rules itself. Invented placeholders: the checkpoint, tokenizer, configuration and training digests, the epoch history, the training command and data_manifest.sha256. Computed and bound to the real inputs: data_manifest.notes over examples/notes.jsonl, outputs.predictions over examples/predictions.jsonl, and every rules digest over the code and tables that actually ran. No upstream filtering ran, so filters.context and filters.kinds are absent rather than declared; the model did the observing, so there is no local matcher or lexicon identity; and this run is native, so it declares no export or quantization. Keep a real sidecar in private storage.",
+  "checkpoint": {
+    "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
+    "step": 1200,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "tokenizer": {
+    "revision": "45d08642849e5c5701b162671ac811b7654bfd9f",
+    "window": 7999,
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  "data_manifest": {
+    "split": "dev",
+    "subset": 800,
+    "notes": "2a448ae1dd63f5697b41ed306e7342b75430de7d34195bb998b00515c56c5e5a",
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "epochs": [
+    {
+      "epoch": 1,
+      "train_loss": 0.91,
+      "dev_loss": 0.74
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.52,
+      "dev_loss": 0.61
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.38,
+      "dev_loss": 0.66
+    }
+  ],
+  "configuration": {
+    "supervision": "absent_events",
+    "seed": 1729,
+    "selected_epoch": 2,
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "training": {
+    "revision": "2ead3d77e6b9a10a56042ab6f1913922c73dd93e",
+    "uv_lock": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "environment": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
+  "filters": {
+    "threshold": 0.7,
+    "post_processing": [
+      "confidence",
+      "conflicts",
+      "occurrence"
+    ]
+  },
+  "rules": {
+    "label_schema": "60ae2a2d41744d3846d4392f65671db9851e3d9fd315b1029f328964fd91fd40",
+    "rule_set": "d0952f31229abb2bdc0a5478a07aaef3da41fb7a422fb0b175c9aab90502c384",
+    "context": "92f94f6e88a4a58dea6d79898ea6f5b3b963c3fd6941937bd81e5fa8c12bf2ac",
+    "kinds": "7f39001f48f432915772962e1500a5418635a7305686f7b4ea0bda72043a0f3f"
+  },
+  "hardware": {
+    "device": "cpu",
+    "platform": "Darwin",
+    "machine": "arm64",
+    "threads": 4
+  },
+  "training_command": [
+    "uv",
+    "run",
+    "--locked",
+    "--extra",
+    "ml",
+    "python",
+    "-m",
+    "sym_model.smoke"
+  ],
+  "outputs": {
+    "predictions": "658da9959d229deeca26de3288f6fc735c30309a5b79033bfb28cb91a7366118"
+  }
+}

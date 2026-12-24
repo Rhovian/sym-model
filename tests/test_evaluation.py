@@ -1,9 +1,17 @@
 import unittest
 from collections.abc import Mapping
 
-from sym_model.evaluation import PENDING, REASONS, Finding, evaluate
-from sym_model.records import ABSENT, AFFIRMED, Claim, Note, Prediction, RecordError, Span
-from sym_model.windows import merge
+from sym_model.evaluation import (
+    FLOW,
+    OBSERVED,
+    PENDING,
+    PIPELINE,
+    REASONS,
+    Finding,
+    Scores,
+    evaluate,
+)
+from sym_model.records import ABSENT, AFFIRMED, Claim, Note, Prediction, RecordError, Span, merge
 
 type Predictions = dict[str, list[Prediction]]
 
@@ -17,6 +25,31 @@ OTHER_KIND = Span("symptom", 0, 3)  # a third kind drafted at a labeled mention
 # Claims with no occurrence. One the writer hedged, one whose subject the
 # annotator could not establish, and one that was never the writer's.
 HEDGED, UNKNOWN, NOT_MINE = Claim(assertion="uncertain"), Claim("unknown"), Claim("other")
+
+
+#: One stage's published counts, any of which may be null where unavailable.
+type Flow = tuple[int | None, ...]
+
+
+def rows(scores: Scores) -> list[dict[str, object]]:
+    stages = scores.accounting["stages"]
+    assert isinstance(stages, list)
+    return [row for row in stages if isinstance(row, dict)]
+
+
+def _count(value: object) -> int | None:
+    """One published count: a whole number, or null where the stage has none.
+
+    Anything else is a defect in the report, so it is named here rather than
+    coerced or skipped, which would let a stage publish `"1"` unnoticed.
+    """
+    assert value is None or (isinstance(value, int) and not isinstance(value, bool)), value
+    return value
+
+
+def flow(scores: Scores) -> dict[str, Flow]:
+    """Each stage's counts in the published order, keyed by stage name."""
+    return {str(row["stage"]): tuple(_count(row[name]) for name in FLOW) for row in rows(scores)}
 
 
 def _text(value: float | int | str | None) -> str:
@@ -48,9 +81,9 @@ def supplied(pass_: Predictions, merged: bool, step: int) -> Predictions:
 
 PRESENT = notes({TEA: True}, "single")
 #: The vector a withheld mention on a present item produces, whatever the split.
-WITHHELD = "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 1 0 0 0 1 1 0 0 0 1 1 blocked"
+WITHHELD = "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked"
 #: What that same note scores once only one of the two claims is confident.
-DRAFTED = "1 0 0 1 1 1 1 1 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 0 0 0 0 0 undecided"
+DRAFTED = "1 0 0 1 1 1 1 1 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 undecided"
 RAMBLE = notes({TEA: True, RICE: False}, "ramble")
 HIT = Prediction(TEA, True, 0.7)
 REPEATED = hits(HIT, HIT, Prediction(RICE, False, 1), Prediction(RICE, True, 0.69))
@@ -71,8 +104,7 @@ COLUMNS = """notes wrong_notes wrong_note_rate exact_notes exact_note_rate found
     ramble_found ramble_items ramble_recall missed_items wrong_items false_events wrong_kinds
     wrong_subjects unresolved_overlaps unresolved_unlabeled unresolved_mentions
     unresolved_annotations contradicted_mentions drafts_on_empty_notes suppressed_by_occurrence
-    suppressed_expected_mentions unfiltered_found unfiltered_recall unfiltered_wrong_items
-    unfiltered_wrong_notes dropped_predictions review_queue unresolved gate"""
+    suppressed_expected_mentions dropped_predictions review_queue unresolved gate"""
 
 CASES = (
     (
@@ -80,7 +112,7 @@ CASES = (
         RAMBLE,
         REPEATED,
         0.7,
-        "1 0 0 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 1 0 1 1 1 1 0 0 0 undecided",
+        "1 0 0 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 undecided",
     ),
     (
         # Equality admits the 0.69 positive beside the absent claim at 1.0, and
@@ -90,42 +122,42 @@ CASES = (
         RAMBLE,
         REPEATED,
         0.69,
-        "1 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 1 0 0 0 1 1 1 1 0 1 1 blocked",
+        "1 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
     (
         "a wrong kind and an unlabeled draft differ",
         TWO_NOTES,
         KIND_AND_EXTRA,
         0.0,
-        "2 1 0.5 1 0.5 1 2 0.5 0 1 0 1 2 0 1 0 0 1 0 0 0 0 0 0 1 0.5 2 1 0 3 1 blocked",
+        "2 1 0.5 1 0.5 1 2 0.5 0 1 0 1 2 0 1 0 0 1 0 0 0 0 0 0 0 3 1 blocked",
     ),
     (
         "containment either way is unresolved",
         OVERLAPS,
         drafts(TEA, INSIDE, AROUND),
         0.0,
-        "1 1 1 0 0 1 1 1 0 0 - 0 2 0 0 0 2 0 0 0 0 0 0 0 1 1 2 1 0 2 2 blocked",
+        "1 1 1 0 0 1 1 1 0 0 - 0 2 0 0 0 2 0 0 0 0 0 0 0 0 2 2 blocked",
     ),
     (
         "a repeated word scores by offsets, not text or kind",
         notes({PLANNED: False, DRANK: True}, "ramble"),
         drafts(PLANNED, DRANK, score=0.8),
         0.5,
-        "1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 0 1 0 pending_ruling",
+        "1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 0 0 0 0 0 0 0 1 0 pending_ruling",
     ),
     (
         "a labeled negative is a false event under any kind",
         notes({TEA: True, TOAST: False}),
         drafts(Span("symptom", 8, 13)),
         0.0,
-        "1 1 1 0 0 0 1 0 0 0 - 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 1 1 0 2 0 pending_ruling",
+        "1 1 1 0 0 0 1 0 0 0 - 1 1 1 0 0 0 0 0 0 0 0 0 0 0 2 0 pending_ruling",
     ),
     (
         "a note with no positives has no denominator and no slice",
         notes({TEA: False}, "empty"),
         drafts(TEA),
         1.0,
-        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 0 1 0 0 0 - 1 1 0 1 0 pending_ruling",
+        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 0 1 0 0 0 1 0 pending_ruling",
     ),
     (
         # Neither a recall target nor a negative: the claim itself is open.
@@ -133,7 +165,7 @@ CASES = (
         notes({TEA: HEDGED}, "single"),
         drafts(TEA),
         0.0,
-        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 1 1 0 0 0 0 0 - 0 0 0 2 2 blocked",
+        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 1 1 0 0 0 0 0 2 2 blocked",
     ),
     (
         # Pending with nothing drafted is still pending, so it is not an exact note.
@@ -141,7 +173,7 @@ CASES = (
         notes({TEA: HEDGED}, "single"),
         drafts(),
         0.0,
-        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 1 0 0 0 0 0 - 0 0 0 1 1 blocked",
+        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 1 blocked",
     ),
     (
         # An open claim suppresses nothing else on its note, and an unknown subject
@@ -150,7 +182,7 @@ CASES = (
         notes({TEA: UNKNOWN, RICE: False}),
         drafts(RICE),
         0.0,
-        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 1 0 0 0 0 0 - 1 1 0 2 1 blocked",
+        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 1 0 0 0 0 0 2 1 blocked",
     ),
     (
         # The writer never denied the soup, so this is not a false event.
@@ -158,14 +190,14 @@ CASES = (
         notes({TEA: NOT_MINE, RICE: True}),
         drafts(TEA, RICE),
         0.0,
-        "1 1 1 0 0 1 1 1 0 0 - 0 1 0 0 1 0 0 0 0 0 0 0 0 1 1 1 1 0 1 0 pending_ruling",
+        "1 1 1 0 0 1 1 1 0 0 - 0 1 0 0 1 0 0 0 0 0 0 0 0 0 1 0 pending_ruling",
     ),
     (
         "a confident draft called absent on a real mention is queued once",
         notes({TEA: True}, "single"),
         drafts(TEA, had=False),
         0.5,
-        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 0 0 1 1 1 1 0 0 0 1 0 undecided",
+        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 0 0 1 1 0 1 0 undecided",
     ),
     # --- #31. One mention, two confident claims. ---
     (
@@ -191,7 +223,7 @@ CASES = (
         notes({TEA: False}, "empty"),
         SPLIT,
         0.70,
-        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 0 1 0 0 0 0 - 1 1 0 1 1 blocked",
+        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
     (
         # `>` in place of `>=` would admit one claim and draft it.
@@ -223,7 +255,7 @@ CASES = (
         PRESENT,
         hits(Prediction(TEA, True, 0.75), Prediction(Span("food", 0, 3), True, 0.99)),
         0.70,
-        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 1 0 0 0 1 1 1 1 0 1 1 blocked",
+        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
     (
         # Identical offsets, not identical text: the drink the writer had is
@@ -236,7 +268,7 @@ CASES = (
             Prediction(DRANK, True, 0.75),
         ),
         0.70,
-        "1 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 1 0 0 0 1 1 1 1 0 1 1 blocked",
+        "1 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
 )
 
@@ -290,6 +322,119 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(
             evaluate(PRESENT, clash, 0).queue, (Finding("a", "contradicted_mentions", TEA),)
         )
+
+    def test_stages_account_for_what_each_one_prevented_and_cost(self) -> None:
+        # Defects this catches: counting an accurate absence as a wrong item the
+        # filters removed, which is the misreading `unfiltered_*` encouraged;
+        # charging a discarded duplicate as a lost item; and one step both
+        # preventing an error and costing a real item without saying so. The
+        # conflict, validation and filter steps are pinned in the CLI probe.
+        # Also pinned here, each a counting rule nothing else covers: the better
+        # of two scores for one claim, a removal on an unsettled mention
+        # preventing nothing, and grading that reads the kind and the open claim
+        # rather than the occurrence alone.
+        both = notes({TEA: True, TOAST: False})
+        absence = hits(Prediction(TEA, True, 0.9), Prediction(TOAST, False, 0.99))
+        repeated = hits(HIT, HIT, Prediction(TOAST, True, 0.6))
+        cases: tuple[tuple[str, dict[str, Note], Predictions, float, dict[str, Flow]], ...] = (
+            (
+                # The issue's own case: the absent toast is observed correctly,
+                # so suppressing it prevents no wrong draft and costs no item.
+                "an accurate absence is a correct observation, not a prevented error",
+                both,
+                absence,
+                0.5,
+                {"occurrence": (2, 1, 1, 0, 0), "drafts": (1, 1, 0, 0, 0)},
+            ),
+            (
+                "a discarded duplicate is no item lost, and the threshold stops a false event",
+                both,
+                repeated,
+                0.7,
+                {"deduplication": (3, 2, 1, 0, 0), "confidence": (2, 1, 1, 1, 0)},
+            ),
+            (
+                "one step higher the same threshold also removes the real drink",
+                both,
+                repeated,
+                0.95,
+                {"confidence": (2, 0, 2, 1, 1), "drafts": (0, 0, 0, 0, 0)},
+            ),
+        )
+        # Two windows, one claim, scores straddling the threshold: collapsing to
+        # the weaker one would drop a draft the pass is entitled to, which is
+        # also what the earlier `score >= threshold` over the raw list admitted.
+        straddle = hits(Prediction(TEA, True, 0.6), Prediction(TEA, True, 0.8))
+        kept = evaluate(PRESENT, straddle, 0.7, stage="raw")
+        self.assertEqual(flow(kept)["confidence"], (1, 1, 0, 0, 0))
+        self.assertEqual(kept.metrics["found"], 1)
+        # A removal on a mention no policy has settled is pending, not prevented.
+        hedged = evaluate(notes({TEA: HEDGED}), drafts(TEA, score=0.4), 0.5, stage="raw")
+        self.assertEqual(flow(hedged)["confidence"], (1, 0, 1, 0, 0))
+        # Grading is exact: the right occurrence under the wrong kind is a wrong
+        # claim, and an unsettled claim is pending rather than either.
+        graded = evaluate(
+            notes({TEA: True, RICE: HEDGED}), drafts(OTHER_KIND, RICE), 0.0, stage="raw"
+        ).accounting["understanding"]
+        assert isinstance(graded, dict)
+        self.assertEqual(tuple(graded[key] for key in OBSERVED), (0, 0, 1, 1))
+        for name, gold, predictions, threshold, expected in cases:
+            scores = evaluate(gold, predictions, threshold, stage="raw")
+            measured = flow(scores)
+            with self.subTest(name):
+                self.assertEqual({k: measured[k] for k in expected}, expected)
+                # Every stage says what it received, emitted and why.
+                self.assertEqual(
+                    [row["stage"] for row in rows(scores)], [stage for stage, _ in PIPELINE]
+                )
+                # The final drafts reconcile with the published metrics.
+                metrics = scores.metrics
+                self.assertEqual(
+                    measured["drafts"][1],
+                    sum(
+                        int(_text(metrics[key]))
+                        for key in ("found", "wrong_items", "unresolved_mentions")
+                    ),
+                )
+                # Nothing is lost twice, and nothing is lost without a stage.
+                understanding = scores.accounting["understanding"]
+                assert isinstance(understanding, dict)
+                lost = sum(measured[stage][4] or 0 for stage, _ in PIPELINE)
+                found = int(_text(metrics["found"]))
+                self.assertEqual(understanding["correct_positive"], found + lost)
+                graded = sum(int(_text(understanding[key])) for key in OBSERVED)
+                self.assertEqual(graded, understanding["observed"])
+
+    def test_prefiltered_evidence_is_absent_rather_than_zero(self) -> None:
+        # Defect: reporting a filtered run as though the model observed exactly
+        # what was supplied, and rerunning the project's rules over a pass that
+        # has already been through them, which credits this run for that work.
+        scored = evaluate(PRESENT, drafts(TEA), 0.5)
+        prefiltered = flow(scored)
+        self.assertIsNone(scored.accounting["understanding"])
+        for stage in ("observations", "context", "kinds"):
+            with self.subTest(stage=stage):
+                self.assertEqual(prefiltered[stage], (None,) * len(FLOW))
+        # A null count is absent evidence; anything else is a defect the helper
+        # names rather than coerces or skips.
+        for bad in ("1", 0.5, True):
+            row = {"stage": "confidence", **dict.fromkeys(FLOW, bad)}
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                flow(Scores({}, {"stages": [row]}, ()))
+        raw = evaluate(PRESENT, drafts(TEA), 0.5, stage="raw")
+        self.assertEqual(flow(raw)["observations"], (None, 1, None, None, None))
+        # The rules run on a raw pass and remove nothing from this one.
+        self.assertEqual(flow(raw)["context"], (1, 1, 0, 0, 0))
+        with self.assertRaises(RecordError):
+            evaluate(PRESENT, drafts(TEA), 0.5, stage="exported")
+        # A replay stops after a stage this run applies, and the stages past the
+        # cut pass on what the cut left rather than reporting a hole or a zero.
+        cut = flow(evaluate(PRESENT, drafts(TEA), 0.5, stage="raw", cutoff="confidence"))
+        self.assertEqual([cut[stage] for stage in ("confidence", "kinds")], [(1, 1, 0, 0, 0)] * 2)
+        for refused in ("drafts", "context"):
+            # `context` only runs on a raw pass, so it is no cut point here.
+            with self.subTest(cutoff=refused), self.assertRaises(RecordError):
+                evaluate(PRESENT, drafts(TEA), 0.5, cutoff=refused)
 
     def test_invalid_threshold(self) -> None:
         for threshold in (-0.1, 1.01, float("nan")):

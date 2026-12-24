@@ -582,6 +582,131 @@ property of a trained candidate; issues 4 and 5 would report
 disagreement is withheld by the same rule but has no fixture. The rule digests
 moved, so sidecars recorded before this revision are invalid by design.
 
+### 2026-12-23 · A rules baseline, and every stage accounted for by run type
+
+**Status and scope** · Fixture-scale behavior for
+[issue 24](https://github.com/Rhovian/sym-model/issues/24),
+[issue 32](https://github.com/Rhovian/sym-model/issues/32) and the rules-only
+part of [issue 37](https://github.com/Rhovian/sym-model/issues/37). Invented
+notes and an invented lexicon only. No dataset production, no training, no
+held-out access, no model quality evidence.
+
+**Decision** · Schema 5. A wrong draft can come from the model, from a filter or
+from the final draft decision, and the report could not tell them apart: the
+`unfiltered_*` counts were built from every supplied span, so an accurate
+prediction of absence counted as an unfiltered wrong item. An `accounting` block
+recording every stage in order replaces them. The project also owned no context
+or kind filter to account for and no baseline to measure a model against, so
+`sym_model/rules.py` now holds an independently versioned lexicon, a
+deterministic matcher with explicit abstention and the real context and kind
+rules, which the scorer runs on a raw pass: the baseline and a raw model pass
+execute the same filtering. The run type and the prediction stage together
+decide which evidence a decision run needs: a report identifies the rule steps
+it executed here, computed rather than declared, and publishes nothing for a
+step that ran upstream or not at all,
+an already filtered pass declaring `filters.context` and `filters.kinds` instead
+and those being checked for shape alone. Mechanics and counters are in
+[stage accounting](protocol.md#stage-accounting) and
+[evidence by run type](protocol.md#evidence-by-run-type). Final draft quality is
+still what `metrics` reports and still the basis for selection.
+
+**Measured** · Source revision `c413653`, a clean checkout, so each decision run
+records its revision and succeeds. Python 3.14.11, macOS Darwin 25.6.0 `arm64`,
+`uv run --locked`, no ML extra. Lexicon version 0.1.0, 16 terms. Inputs: nine
+invented notes,
+[`examples/baseline.jsonl`](../examples/baseline.jsonl), SHA-256 `519a7dc7…`,
+covering a delayed occurrence, a correction, another person, a pet, a quoted
+instruction, an object, an empty note, a vague term and an abstention.
+
+```sh
+uv run --locked python -m sym_model baseline examples/baseline.jsonl \
+  --threshold 0.70 --replay
+```
+
+| Stage | Entered → left | Prevented | Lost | What it removed |
+| --- | --- | ---: | ---: | --- |
+| `observations` | — → 14 | — | — | Nothing; the matcher's own output |
+| `validation` | 14 → 14 | null | null | Nothing; every span is well formed |
+| `deduplication` | 14 → 14 | 0 | 0 | Nothing; one match per mention already |
+| `confidence` | 14 → 13 | 0 | 1 | A vague `ache` the lexicon scores 0.60 |
+| `conflicts` | 13 → 13 | 0 | 0 | Nothing; abstention leaves no contradiction |
+| `occurrence` | 13 → 13 | 0 | 0 | Nothing; a dictionary asserts no absence |
+| `context` | 13 → 5 | 7 | 1 | Seven wrong drafts, and one real tea |
+| `kinds` | 5 → 4 | 1 | 0 | A tea towel |
+| `drafts` | 4 → 4 | 0 | 0 | — |
+
+`found` 4 of 7 items, `wrong_items` 0, `wrong_notes` 0, 6 of 9 notes exact, 14
+observations with `correct_positive` 6, and 1 abstention. The two lost items are
+charged once each, so `correct_positive` equals `found` plus those two; the
+third missing item was never observed, which is the distinction the accounting
+exists to make. The error prevented:
+`The leaflet says "take ibuprofen with water".` is a quoted instruction, not the
+writer's day, so two drafts on a note with no events are stopped. The item lost:
+`I skipped breakfast but had tea.` holds a tea the writer did have, in a clause
+that also says they skipped something — one rule catches both, and the second is
+the cost of the first. `--replay` measures the ablation instead of inferring it:
+5 of 7 found with 8 wrong items and 5 wrong notes after `occurrence`, 4 of 7
+with 1 wrong item after `context`, 4 of 7 with none after `kinds`, no expected
+output changing between cuts.
+One sidecar per report path reaches a decision record carrying only the evidence
+its own run has. Computed and bound in each: the input and output digests, plus
+one rule identity per step that ran — all five in the
+[baseline](../examples/baseline-lineage.json), `context` and `kinds` in the
+[raw](../examples/raw-lineage.json) pass, neither in the
+[filtered](../examples/lineage.json) pass, which declares `filters.context` and
+`filters.kinds` instead and is checked on their shape alone. Invented
+placeholders, in the two **trained** sidecars only: the checkpoint, tokenizer,
+configuration and training digests, the epoch history, the training command,
+`data_manifest.sha256`, and the filtered pass's export, quantization and
+upstream filter digests. The baseline sidecar holds no placeholder. Each marks
+the evidence its run type has none of inapplicable rather than filling it in.
+
+**Checks** · All three decision paths at `c413653`, each run twice:
+
+```sh
+uv run --locked python -m sym_model baseline examples/baseline.jsonl \
+  --threshold 0.70 --mode decision --lineage examples/baseline-lineage.json
+uv run --locked python -m sym_model evaluate examples/notes.jsonl \
+  examples/predictions.jsonl --candidate fixture --threshold 0.70 --stage raw \
+  --mode decision --lineage examples/raw-lineage.json
+uv run --locked python -m sym_model evaluate examples/notes.jsonl \
+  examples/predictions.jsonl --candidate fixture --threshold 0.70 \
+  --build onnx-int8 --mode decision --lineage examples/lineage.json
+```
+
+Each printed `source_revision` `c413653…`, `missing: []`, `conflicts: []` and
+exactly the rule identities its run executed, and `python -m sym_model lineage`
+on each repeated pair printed `reproduced: true`, `verified: [true, true]` and
+`changed: []`. Evidence a build has no step for is refused: the same filtered
+sidecar under the default `--build native` exits 2 naming `run.export.runtime`,
+`run.export.sha256`, `run.quantization.method` and `run.quantization.sha256`,
+and under `--build onnx-fp32` the two quantization paths, with no report
+written. Formatting, lint, typing, the test suite and the CPU smoke check run in
+CI on push and are not restated here.
+
+**Compatibility** · A run scored `--stage filtered`, the default, is unaffected
+by the rules now being implemented, so an existing prefiltered result holds on
+unchanged inputs. A `--stage raw` run now executes the real context and kind
+rules, so its drafts and every count derived from them can change; its earlier
+numbers do not carry over. Every metric other than the four `unfiltered_*`
+fields keeps its name and meaning. The rule digests moved, so a sidecar recorded
+before this revision is invalid by design. A saved schema 4 record stays
+readable as itself but is not compared: `python -m sym_model lineage` refuses a
+pair unless both are schema 5, so an earlier result has to be rescored at this
+revision. Within schema 5 a report stays comparable across a lexicon version,
+which `changed` names as `lineage.rules.version` rather than refusing.
+
+**Gaps** · With 16 invented terms and a handful of invented cue phrases, these
+numbers are a property of these nine fixtures and claim no coverage of real
+notes. A rule reads one clause and sees no further, quoting is detected by
+counting straight quote marks, and observation grades compare exact boundaries,
+so a long sentence, a typographic quote or a mention with the wrong edges each
+defeat one. The prediction stage of a supplied pass is the caller's declaration
+and the scorer cannot test it; only the baseline, which produces its own
+predictions, has a stage derived rather than taken on trust. Accuracy targets,
+whether a proven false event blocks selection, and the pending annotation
+questions stay open.
+
 ## What to record for the next decision
 
 Add a dated entry here or link a reviewed research note. Include the question,

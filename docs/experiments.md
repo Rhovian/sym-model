@@ -150,8 +150,20 @@ threshold removes a wrong draft and then removes a real item, and a single
 scalar hides that trade.
 
 **Secondary** · Long-note recall on the `ramble` slice, exact-note rate, the
-four wrong-item reasons, and the `unfiltered_*` counts that say what the filters
-contributed. The scorer has no pass value and this document does not add one.
+four wrong-item reasons, and the
+[stage accounting](protocol.md#stage-accounting) that says what each filter
+prevented and what it cost. The scorer has no pass value and this document does
+not add one.
+
+**Understanding is not draft quality.** Every cell declares its prediction stage,
+and a cell scored on the model's own observations reports what the model
+understood before any rule ran, beside what each rule stage then prevented and
+cost. A candidate that observes an item and loses it to a threshold is a
+different result from one that never observed it, and only the first is a
+filtering question. Selection still reads final draft quality.
+
+Because the baseline and a raw model pass run the same context and kind rules,
+the difference between those two cells is the model, not the post-processing.
 
 **Paired comparisons** · Two configurations are compared on the same notes with
 the same denominators, note by note. Report the **difference with its
@@ -232,7 +244,7 @@ were a per-note rate, is incomplete evidence either way.
 
 Every cell is an aggregate run record carrying its full lineage, so a result can
 be traced to the exact code, inputs and rules behind it. The fields, the two
-modes and the four result stages are in
+modes, the two prediction stages, the three builds and the run types are in
 [the protocol](protocol.md#run-lineage). Exploratory cells may carry gaps and
 say which. A cell that informs a decision runs with `--mode decision` from a
 clean commit, which refuses to score at all while any required provenance is
