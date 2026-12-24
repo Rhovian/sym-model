@@ -272,8 +272,11 @@ Unicode code points, with an **exclusive end**. This matches
   accent ends at `5`. Typed NFC as a single `\u00e9` it is four, and a span
   ending at `5` is out of range: the reader rejects it with
   `invalid start or end`. The reader never normalizes.
-- An emoji is a single code point here. In `🍚 Ate rice.`, `text[6:10]` is
-  `rice`.
+- Offsets count code points, not the glyphs a reader sees. The cooked rice
+  emoji is one code point, so in `🍚 Ate rice.` `text[6:10]` is `rice`. An emoji
+  assembled from several code points is wider than its glyph: after
+  `👍🏽 ` the next word starts at `3`, because the skin tone modifier is its
+  own code point, and a joined sequence counts every joiner too.
 - A consumer indexing UTF-16 must translate explicitly. Verify that mapping
   against the app before the interchange format is frozen.
 
@@ -409,12 +412,15 @@ disagreement is measured rather than negotiated away.
    structural.
 2. The reviewer works from this guide alone and saves their pass without
    reading any other pass.
-3. Count agreement before discussing any note:
+3. Count agreement between the two passes, before discussing any note:
 
    ```sh
    uv run --locked python -m sym_model.calibration \
-     examples/calibration/labels-15.jsonl path/to/reviewer.jsonl
+     path/to/first.jsonl path/to/second.jsonl
    ```
+
+   Both arguments are passes over this batch under the current policy. A count
+   against a 1.0.0 gold file measures neither agreement nor migration.
 
 4. Only then adjudicate the differences and record what changed in the guide.
 
@@ -460,6 +466,10 @@ These are proposals, not decisions. None is settled by this guide.
    on corrections.
 6. **Named meals as `food`.** `breakfast` has no item, so a consumer cannot
    render it as a draft the way it renders `rice`. Confirm the app wants it.
+7. **Modifier classes.** The compounds rule drops a portion, a quality or a
+   preparation and keeps a symptom's site word. Which class covers the other
+   modifiers a note can carry is unsettled, and two readers of this guide can cut
+   one phrase differently because of it. Settling it is an owner ruling.
 
 ## Changelog
 

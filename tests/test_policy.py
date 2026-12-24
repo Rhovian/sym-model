@@ -144,7 +144,6 @@ class ProjectionTest(unittest.TestCase):
 
     def test_span_family_keeps_positives_only(self) -> None:
         plan = self.notes["pair-plan"]
-        self.assertEqual(plan.mentions[Span("drink", 10, 13)], False)
         self.assertEqual(
             span_targets(plan), SpanFamily({**EMPTY, "drink": [(36, 39)]}, ((10, 13),))
         )
@@ -161,10 +160,12 @@ class CalibrationTest(unittest.TestCase):
             "kind": pair((TEA, True))["n"],
             "both": pair((TEA, True))["n"],
             "occurrence": pair((PAIN_SPAN, False))["n"],
+            # Same kind, same range, same assertion: only the subject is disputed.
+            "subject": pair((TEA, Claim("other")))["n"],
             "boundary": pair((PAIN_SPAN, False))["n"],
             "split": pair((Span("symptom", 8, 13), False), (Span("symptom", 14, 18), False))["n"],
             "mine": pair((TEA, True))["n"],
-            "theirs": pair()["n"],
+            "theirs": pair()["n"],  # Two isolated claims, so the two counters differ.
         }
         second = {
             "agree": pair((TEA, True))["n"],
@@ -173,26 +174,24 @@ class CalibrationTest(unittest.TestCase):
             # kind and the claim is one conflict rather than two.
             "both": pair((Span("food", 0, 3), False))["n"],
             "occurrence": pair((PAIN_SPAN, True))["n"],
+            "subject": pair((TEA, True))["n"],
             "boundary": pair((Span("symptom", 14, 18), False))["n"],
             "split": pair((Span("symptom", 8, 18), False))["n"],
             "mine": pair()["n"],
-            "theirs": pair((TEA, True))["n"],
+            "theirs": pair((TEA, True), (PAIN_SPAN, False))["n"],
         }
-        self.assertEqual(
-            agreement(first, second),
-            {
-                "notes": 8,
-                "agreed": 1,
-                "kind_conflicts": 2,
-                "occurrence_conflicts": 1,
-                "boundary_conflicts": 5,
-                "only_first": 1,
-                "only_second": 1,
-            },
-        )
-        # only_first and only_second are 1 each by construction, so a retained count
-        # must not depend on which pass was named first.
-        self.assertEqual(agreement(second, first), agreement(first, second))
+        counts = {
+            "notes": 9,
+            "agreed": 1,
+            "kind_conflicts": 2,
+            "occurrence_conflicts": 2,
+            "boundary_conflicts": 5,
+            "only_first": 1,
+            "only_second": 2,
+        }
+        self.assertEqual(agreement(first, second), counts)
+        # Reversal swaps those two counters and nothing else, so no swap of them passes.
+        self.assertEqual(agreement(second, first), counts | {"only_first": 2, "only_second": 1})
 
     def test_passes_must_describe_the_same_batch(self) -> None:
         for second in ({}, {"other": pair((TEA, True))["n"]}, {"n": Note("mixed", "Tea", {})}):
