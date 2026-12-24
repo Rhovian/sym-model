@@ -191,6 +191,18 @@ def word(char: str) -> bool:
     return char.isalnum() or char == "_" or unicodedata.category(char).startswith("M")
 
 
+def splits(text: str, start: int, end: int) -> bool:
+    """Whether a span cuts a word at either edge, the reader's second span rule.
+
+    `windows.locate` tightens a decoded edge onto a word character and enforces
+    the first rule only, because the cut path starts a piece mid-word by
+    construction. An adapter therefore checks this one itself, so a mention the
+    reader would drop is reported as refused instead. See
+    [the window contract](../docs/tokenization.md#mapping-back-and-removing-duplicates).
+    """
+    return bool(start and word(text[start - 1])) or (end < len(text) and word(text[end]))
+
+
 def _claim(raw: dict[str, object]) -> Claim:
     """Build the claim, from the fields that carry it or from a v1 occurrence flag.
 
@@ -228,7 +240,7 @@ def _span(raw: object, text: str, *, scored: bool) -> tuple[Span, Claim]:
         raise RecordError("invalid start or end")
     if not word(text[start]) or not word(text[end - 1]):
         raise RecordError("span must start and end on word characters")
-    if (start and word(text[start - 1])) or (end < len(text) and word(text[end])):
+    if splits(text, start, end):
         raise RecordError("span splits a word")
     return Span(kind, start, end), _claim(raw)
 

@@ -256,14 +256,20 @@ class FixtureTest(unittest.TestCase):
         # The documented budget example is a real subtraction, not prose, and
         # the pinned check compares its own measurement against it.
         example = json.loads(FIXTURE.read_text(encoding="utf-8"))["budget_example"]
-        self.assertEqual(
-            budget(
-                example["window"],
-                special=example["special_tokens"],
-                schema=example["schema_tokens"],
-            ),
-            example["content_budget"],
-        )
+        # The placeholder prompt and the measured one are both real
+        # subtractions, and they are kept apart: the first is what #3 reported,
+        # the second what the real schema costs. A measured budget that matched
+        # the placeholder would mean one of them had been copied.
+        for overhead in (example, example["measured"]):
+            self.assertEqual(
+                budget(
+                    example["window"],
+                    special=overhead["special_tokens"],
+                    schema=overhead["schema_tokens"],
+                ),
+                overhead["content_budget"],
+            )
+        self.assertNotEqual(example["content_budget"], example["measured"]["content_budget"])
         # One repeated word and one repeated phrase, each quoted at two
         # distinct ranges with opposite claims, both notes required present.
         # Recovery ignores the claim, so nothing else sees a flipped flag, a
@@ -278,6 +284,39 @@ class FixtureTest(unittest.TestCase):
                 self.assertEqual(len({(m["start"], m["end"]) for m in note["mentions"]}), 2)
                 self.assertEqual({m["had"] for m in note["mentions"]}, {True, False})
         self.assertTrue(notes["leading"]["text"].startswith("  "))
+
+    def test_every_conversion_case_states_all_three_coordinates(self) -> None:
+        # Three coordinate systems over the same mention, so an app indexing
+        # bytes or UTF-16 units checks its conversion instead of inferring one.
+        # Each case moves a different pair apart; none is normalized here.
+        shown = (published := json.loads(FIXTURE.read_text(encoding="utf-8")))["conversions"]
+        self.assertTrue(shown)
+        for case in shown:
+            text = case["text"]
+            with self.subTest(id=case["id"]):
+                self.assertEqual(len(text), case["code_points"])
+                self.assertEqual(len(text.encode("utf-16-le")) // 2, case["utf16"])
+                self.assertEqual(len(text.encode("utf-8")), case["utf8"])
+                for mention in case["mentions"]:
+                    edges = (mention["start"], mention["end"])
+                    self.assertTrue(word(text[edges[0]]) and word(text[edges[1] - 1]))
+                    self.assertEqual(
+                        [len(text[:i].encode("utf-16-le")) // 2 for i in edges], mention["utf16"]
+                    )
+                    self.assertEqual(
+                        [len(text[:i].encode("utf-8")) for i in edges], mention["utf8"]
+                    )
+        # A consumer that conflated a pair has to find a case here that moves
+        # them apart: the conversions carry bytes above code points, and the
+        # published notes carry a non-BMP text with all three apart. Both are
+        # existence claims, so an extra ASCII case stays legal.
+        self.assertTrue(any(case["utf8"] > case["code_points"] for case in shown))
+        self.assertTrue(
+            any(
+                case["utf16"] > case["code_points"] and case["utf8"] > case["utf16"]
+                for case in (*shown, *published["notes"])
+            )
+        )
 
     def test_consumer_fixture_matches_this_module(self) -> None:
         for note in fixture():
@@ -294,6 +333,7 @@ class FixtureTest(unittest.TestCase):
                 )
                 self.assertEqual(len(text), note["code_points"])
                 self.assertEqual(len(text.encode("utf-16-le")) // 2, note["utf16"])
+                self.assertEqual(len(text.encode("utf-8")), note["utf8"])
                 for mention in note["mentions"]:
                     start, end = mention["start"], mention["end"]
                     # Both edges sit on word characters, the rule the reader
@@ -302,6 +342,9 @@ class FixtureTest(unittest.TestCase):
                     self.assertEqual(
                         [len(text[:i].encode("utf-16-le")) // 2 for i in (start, end)],
                         mention["utf16"],
+                    )
+                    self.assertEqual(
+                        [len(text[:i].encode("utf-8")) for i in (start, end)], mention["utf8"]
                     )
                     # Some window hands every declared mention back, the
                     # guarantee #22 relies on before trusting a window.

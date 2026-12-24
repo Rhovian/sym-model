@@ -30,13 +30,22 @@ Held-out evaluation runs separately, after the primary build is frozen.
 | [Review](../sym_model/review.py) | Issue seeded queues and reconcile two independent passes |
 | [Freeze](../sym_model/freeze.py) | Gate on review and the duplicate audit, then write the split manifest |
 | [Windows](../sym_model/windows.py) | Split sentences, budget tokens and map offsets back |
+| [Adapters](../sym_model/adapters.py) | Decode either family's output into claims, then run the scorer's own stages |
+| [CPU runs](../sym_model/cpu.py) | Build both families from the pinned assets and compare native with the exported graph |
 | [Tokenizers](../sym_model/tokenization.py) | Prepare pinned assets and check offsets offline against them |
 | [Scorer](../sym_model/evaluation.py) | Account for each stage, match spans, classify each error and queue it privately |
 | [Command line](../sym_model/__main__.py) | Read input bytes, hash them, run the baseline or score a pass, and optionally save a record |
 | [ML smoke test](../sym_model/smoke.py) | Exercise training and CPU export with generated token IDs |
 | [Model lock](../models.lock.toml) | Bind the seed, reference, windows and base revisions |
 
-## Planned adapters
+## Adapters
+
+[The adapter contract](adapters.md) covers both families end to end: the
+offline build from the pinned assets, versioned label descriptions and the real
+schema cost, the frozen label order and its decoding rules, the fixed
+structural count, the span grid's width ceiling, and the comparison between the
+native model and the exported CPU graph. Every model measured there runs on
+generated weights, so none of it is quality evidence.
 
 [The tokenizer and window contract](tokenization.md) covers the shared part:
 code point coordinates with no normalization, special tokens and the schema

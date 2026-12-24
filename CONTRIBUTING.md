@@ -42,6 +42,14 @@ the suite with the extra installed also covers the checks that skip without it.
   step. Keep `python -m sym_model tokenizers` offline and out of the default
   suite, and follow [the window contract](docs/tokenization.md). After
   preparing, run the opt-in check with `SYM_TOKENIZER_CHECK=1`.
+- Run the opt-in adapter check after changing either adapter, the window code
+  or the label set: `python -m sym_model.cpu` builds both families from the
+  pinned configurations with generated weights and compares the native run with
+  the exported CPU graph. `python -m sym_model.cpu --representation` asks the
+  cheaper question beside it: whether every accepted annotation has a
+  representation on each candidate's own token or word boundaries, loading no
+  weights. Set `SYM_CPU_CHECK=1` to include both in the test suite. They are
+  heavyweight and stay out of the default suite.
 - Keep the default test suite offline. Put temporary inputs in test-specific
   directories. Keep generated corpora in ignored `data/`, local reports in
   `runs/` and model outputs in `artifacts/`.

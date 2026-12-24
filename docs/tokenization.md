@@ -39,12 +39,29 @@ a serialized prompt, and it is ours to change.
 
 Measured with `python -m sym_model tokenizers` at the pinned revisions.
 
-◊ **Provisional.** The schema column is a placeholder prompt, `note >> symptom,
-food, drink, medication`, not GLiNER2's real serialized schema, which is not
-available here. The 10 tokens and therefore the 500-token note budget are
-provisional for both GLiNER2 rows and will move when the real schema and label
-descriptions are fixed. The taggers pay no schema cost, so their budgets are
-not provisional. Choosing the actual schema stays open.
+◊ **Placeholder, and now measured against the real schema.** The schema column
+is a placeholder prompt, `note >> symptom, food, drink, medication`, not
+GLiNER2's real serialized schema. The 10 tokens and the 500-token note budget
+beside them are this check's own placeholder and are left here unchanged, so
+the figure #3 reported stays readable.
+
+[#22](https://github.com/Rhovian/sym-model/issues/22) has since assembled the
+real prompt with [versioned label descriptions](adapters.md#label-descriptions)
+and measured what it costs. Both halves of the placeholder were wrong, in
+opposite directions. GLiNER2 builds its own model input and converts that token
+list to ids directly, so the tokenizer adds **no** `CLS` or `SEP` on that path
+and the special-token cost is zero, not two. The prompt itself costs **71
+tokens** on `gliner2-base-v1` and **89** on `gliner2-multi-v1` — the
+multilingual vocabulary is less efficient on the same English descriptions —
+leaving note budgets of **441** and **423** against the 500 above.
+
+The two GLiNER2 rows in this table are therefore optimistic by 59 and 77
+tokens, and so is `windows_over_budget` for those revisions, which is measured
+against 500. Nothing is changed here: the release rules and the roster are not
+this issue's to move, and the correction is recorded in
+[the adapter contract](adapters.md#the-schema-really-costs-more-than-the-placeholder-said)
+and [the evidence log](evidence.md) for #27 to act on. The taggers pay no schema
+cost and add two specials, so their budgets are unaffected.
 
 † **Inherited, not declared by GLiNER2.** Neither extractor `config.json` has a
 position field. The 512 comes from the bundled `encoder_config/config.json`,
