@@ -22,4 +22,6 @@ checkout. Ignored files stay behind when Niles creates a worktree.
   access to sealed tests. Keep them outside all training worktrees.
 - Record commands, source revision and aggregate results with the worker
   report. Follow [the evidence guide](docs/evidence.md) for decisions.
-  Run content capture only when requested.
+- The lead automatically runs content capture after each substantive merge
+  into `main`. At session start, check Content Forge for missed merges and
+  capture any substantive work still missing.
