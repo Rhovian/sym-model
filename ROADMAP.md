@@ -10,6 +10,12 @@ assumes and how they project onto both model families. The
 candidate has a score, and [the protocol](docs/protocol.md#run-lineage) records
 the lineage behind each run.
 
+The first experiment uses fictional notes in English. We use generated
+notes for training and development and reserve all volunteer writing for
+independent evaluation. Development can proceed while the custodian prepares
+the human evaluation. See the [related studies](docs/related-work.md) and
+the [draft writer instructions](docs/writer-prompt.txt).
+
 ## First comparison
 
 Build the [rules baseline](https://github.com/Rhovian/sym-model/issues/24)
@@ -48,8 +54,10 @@ Add evidence for other run types as those experiments come online.
 
 ## Decisions still open
 
-- Before dataset production, agree on language coverage, permitted sources
-  and the rights to use generated material.
+- Before generating notes, settle permitted sources and reuse rights.
+  Before collecting volunteer writing, agree on oversight, consent, reuse,
+  withdrawal and how contributors can return notes privately. Releasing
+  material requires separate permission.
 - Before training, approve the accuracy and resource targets, including
   the rule for improving on the reference, and the candidate roster and tuning
   budget the [matrix](docs/experiments.md) proposes.

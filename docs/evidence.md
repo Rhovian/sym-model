@@ -6,6 +6,35 @@ The [protocol](protocol.md#save-evidence) lists the fields and their limits.
 
 ## Decision log
 
+### 2026-12-24 · Reserve volunteer writing for independent evaluation
+
+The owner approved these directions for [the corpus plan](https://github.com/Rhovian/sym-model/issues/18)
+before training. The [related studies](related-work.md) explain the choices.
+
+- Start with generated English notes for training and development. Include fictional
+  journals spanning several days. Keep each writer's notes in one split.
+  Apply the same rule to related scenarios, template families, and generation
+  lineages. Check for repeated phrasing even across different generators.
+- We have one opportunity to ask volunteers for fictional journals. The
+  [draft prompt](writer-prompt.txt) asks for ten entries per person, including
+  two or three longer accounts of roughly 60–200 words. The two examples
+  illustrate the task. Exclude them from generation and scoring.
+- The independent custodian keeps every response outside training and
+  development. Evaluate the frozen builds once under the
+  [protocol](protocol.md). Use generated notes to explore failures during
+  development. Report [challenge results](experiments.md#challenge-slices)
+  separately from ordinary development results.
+- Report wrong drafts and missed events separately by source. Account for
+  variation between writers and publish aggregate counts of writers and
+  notes. Ten volunteers writing ten notes each would yield 100 notes from
+  only ten writers. That limits what we can infer about other writers.
+- Investigate a substantially smaller tagger. The candidate roster and
+  [comparison budget](experiments.md) remain proposals.
+
+Set the sample adequacy criteria before collection. Source permissions and
+contributor arrangements remain open. This decision authorizes no outreach,
+data production, or release.
+
 ### 2026-12-17 · Python 3.14.11 for CPU experiments
 
 Python 3.14.11 resolved the same ML dependency versions as 3.12.16 and passed

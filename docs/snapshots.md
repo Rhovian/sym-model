@@ -8,7 +8,7 @@ points, so a split custodian needs neither the scorer nor
 
 All examples below are invented. `examples/splits/` holds placeholder files, not
 data: a real held-out split never enters this checkout, and dataset production
-waits on the source and language decisions in [the roadmap](../ROADMAP.md).
+waits on the source and permission decisions in [the roadmap](../ROADMAP.md).
 
 ## Review policy
 

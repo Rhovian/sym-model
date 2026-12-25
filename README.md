@@ -1,7 +1,7 @@
 # Sym model
 
 [![Checks](https://github.com/Rhovian/sym-model/actions/workflows/check.yml/badge.svg)](https://github.com/Rhovian/sym-model/actions/workflows/check.yml)
-[Research protocol](docs/protocol.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
+[Research protocol](docs/protocol.md) · [Related work](docs/related-work.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
 **How small can a language model get while reliably extracting health events
 from personal notes, entirely offline on a phone?**

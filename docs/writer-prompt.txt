@@ -1,0 +1,15 @@
+I’m building Sym, a health journal app, and I’d love your help testing how well it understands the way different people write.
+
+Could you write 10 fictional health journal entries in English, the way you’d jot them down for yourself over a few days? You can write them all in one sitting.
+
+You could write about how you felt, what you ate or drank, any medicine you took, or whatever else you’d want to remember. Here are two examples.
+
+“late lunch, leftover curry and a coke”
+
+“Woke up with a headache again. It eased off around lunchtime but came back on the bus home.”
+
+A few words are fine for most entries. For 2 or 3 of them, tell a fuller story about your day and how you felt. Roughly 60–200 words each is plenty. No need to count.
+
+Please make everything up and leave out real health information. Write in your own words without AI help. Your usual spelling, slang and shortcuts are welcome.
+
+Just leave a blank line between entries. If you feel like writing more than 10, I’d love those too. Thanks for helping!
