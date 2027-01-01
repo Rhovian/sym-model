@@ -211,36 +211,25 @@ def run(args: argparse.Namespace) -> dict[str, object]:
     scores = evaluate(
         notes, predictions, args.threshold, dropped=dropped, stage=stage, matching=matching
     )
-    # The same predictions replayed with the pipeline stopped after each stage,
-    # so the final counts at every cut are measured rather than inferred from
-    # the accounting beside them. Nothing about the inputs changes between cuts.
-    cuts = [cut for cut in APPLIED if stage == "raw" or cut not in FILTERS]
-    replay = (
-        [
-            {
-                "stop_after": cut,
-                **{
-                    field: evaluate(
-                        notes,
-                        predictions,
-                        args.threshold,
-                        dropped=dropped,
-                        stage=stage,
-                        cutoff=cut,
-                    ).metrics[field]
-                    for field in ("found", "items", "wrong_items", "wrong_notes")
-                },
-            }
-            for cut in cuts
-        ]
-        if args.replay
-        else None
-    )
-    scores.accounting["replay"] = replay
+    if args.replay:
+        replay = []
+        measures = ("found", "items", "wrong_items", "wrong_notes")
+        for cut in APPLIED:
+            if stage != "raw" and cut in FILTERS:
+                continue
+            metrics = evaluate(
+                notes, predictions, args.threshold, dropped=dropped, stage=stage, cutoff=cut
+            ).metrics
+            replay.append({"stop_after": cut, **{name: metrics[name] for name in measures}})
+        scores.accounting["replay"] = replay
     if args.review:
-        # Note ids and offsets. The caller chose a path outside the checkout.
+        # The revision binds in-memory verdicts and stays out of the exported queue.
+        queue = [
+            {"note": f.note, "reason": f.reason, "span": dataclasses.asdict(f.span)}
+            for f in scores.queue
+        ]
         with args.review.open("x", encoding="utf-8") as file:
-            json.dump([dataclasses.asdict(f) for f in scores.queue], file, indent=2)
+            json.dump(queue, file, indent=2)
             file.write("\n")
     report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,

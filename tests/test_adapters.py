@@ -5,6 +5,7 @@ import unittest
 from importlib.util import find_spec
 from typing import Any
 
+from sym_model import projections
 from sym_model.adapters import (
     DESCRIPTIONS,
     MAX_DESCRIPTION,
@@ -184,12 +185,7 @@ class SpanFamilyTest(FixtureCases):
 
 
 class RepresentationTest(unittest.TestCase):
-    """Every accepted annotation, against boundaries this test supplies itself.
-
-    The pinned assets are exercised by the opt-in case below. Here the callbacks
-    are chosen to make each loss reason fire, because a run that reported zero
-    of all of them would be no evidence that any of them can.
-    """
+    """Exercise each loss reason with controlled token and word boundaries."""
 
     def setUp(self) -> None:
         self.accepted = read_notes((ROOT / "examples/policy.jsonl").read_bytes())
@@ -199,8 +195,9 @@ class RepresentationTest(unittest.TestCase):
         for name, notes in (("policy", self.accepted), ("events", claims)):
             tagged = tagger_representation(notes, spaced)
             spanned = span_representation(notes, words, 8)
-            lost = sum(len(n.events) - len(n.mentions) for n in notes.values())
-            self.assertEqual(tagged.policy, lost)
+            tag_losses = sum(len(projections.tagger_targets(n).lost) for n in notes.values())
+            span_losses = sum(len(projections.span_targets(n).lost) for n in notes.values())
+            self.assertEqual((tagged.policy, spanned.policy), (tag_losses, span_losses))
             for found in (tagged, spanned):
                 with self.subTest(set=name, tagger=found.decoded is not None):
                     self.assertEqual(found.refused, 0)
@@ -218,7 +215,7 @@ class RepresentationTest(unittest.TestCase):
         self.assertEqual((refused.refused, refused.policy), (1, len(note.events)))
 
     def test_unrepresentable_gold_is_not_absorbed_as_a_policy_loss(self) -> None:
-        nested = dict.fromkeys((Span("drink", 0, 9), Span("drink", 6, 9)), AFFIRMED)
+        nested = {Span("drink", 0, 9): Claim("unknown"), Span("drink", 6, 9): AFFIRMED}
         invalid = {"n": Note("mixed", "Green tea.", nested)}
         with self.assertRaisesRegex(RecordError, "overlapping mention") as caught:
             tagger_representation(invalid, spaced)

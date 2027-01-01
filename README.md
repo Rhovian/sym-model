@@ -62,10 +62,10 @@ for private per-note errors. Publish aggregate counts only.
 
 ## Which suggestions count as false events?
 
-Try thirteen invented notes with handwritten predictions. The scorer counts
-all wrong suggestions and flags cases for review. The
-[selection criteria](https://github.com/Rhovian/sym-model/issues/17) allow
-zero confirmed false events. The scorer itself cannot approve a build.
+Suggesting a skipped meal counts as a confirmed false event. Suggesting a
+dose the writer cannot remember taking is also wrong, but the writer may
+have taken it. Try both cases on 13 invented notes with handwritten
+predictions.
 
 ```sh
 uv run --locked python -m sym_model evaluate \
@@ -73,31 +73,16 @@ uv run --locked python -m sym_model evaluate \
   --candidate fixture --threshold 0.70
 ```
 
-| Suggestion on | Counted as | In `confirmed_false_events` |
-| --- | --- | --- |
-| A symptom felt but hedged (*felt a bit shaky, I think*) | A found item | — |
-| `headache` in `Maybe a mild headache` | A found item | — |
-| `multivitamin` beside `a supplement` | A found medication for the specific type | — |
-| A meal with nothing said about it (*had supper*) | A found item | — |
-| A symptom worried about for tomorrow | `false_events` | Yes |
-| A meal the writer skipped | `false_events` | Yes |
-| An item the writer cannot remember eating or taking | `uncertain_items` | No |
-| Another person's soup, or a planted instruction | `wrong_subjects` | Yes |
-| `my usual pills` or `a supplement`, naming no medicine | `unresolved_unlabeled` | Not until reviewed |
+The scorer finds 10/10 eligible items. Of ten wrong suggestions, four
+are confirmed false events, three concern uncertain consumption and three
+need [private review](docs/annotation.md#adjudicating-an-unresolved-draft).
+The [selection limit](https://github.com/Rhovian/sym-model/issues/17) is zero
+confirmed false events.
 
-The fixture finds all ten eligible items and makes ten wrong suggestions.
-Four are confirmed false events. Three concern uncertain consumption and
-count toward the wrong-note rate. Three need
-[adjudication](docs/annotation.md#adjudicating-an-unresolved-draft), so the
-report stays `blocked`.
-
-| Denominator | Notes | Wrong notes | Rate |
-| --- | ---: | ---: | ---: |
-| All notes | 13 | 8 | 0.62 |
-| Notes that got a suggestion | 12 | 8 | 0.67 |
-
-One note received no suggestion. If every note gets an empty result, the
-second rate is undefined.
+Eight notes have a wrong suggestion. That's 8/13 (62%) overall and 8/12
+(67%) among notes with suggestions. The second rate is undefined if the
+model abstains everywhere. See the [current results](docs/evidence.md#drafts-and-projections)
+and [how review changes the counts](docs/evidence.md#final-drafts-and-private-review).
 
 ## What a dictionary already does
 

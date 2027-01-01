@@ -215,50 +215,36 @@ Each mention lands in exactly one bucket, so the reasons partition the total:
 
 ### Measured at the pinned revisions
 
-`policy.jsonl` holds 21 mentions over 11 notes, all with known occurrence.
-The 2027-01-01 fixtures keep `headache` [13,21) and the site in `chest pain`
-[21,31). Both families retain the four specific supplement types. Generic
-references and severity words lie outside the labels and add no policy loss.
-`events.jsonl` holds 23 mentions over 16 notes and covers the contrasts
-[the policy](annotation.md) decides, including hedged consumption, a hedge
-beside a definite item, another person's item and a planted instruction recorded
-as nobody's.
+On 2027-01-01, `policy.jsonl` had 21 mentions across 11 notes, all with
+known occurrence. Both families kept `headache` [13,21), `chest pain`
+[21,31) and all four specific supplement types. Severity and generic
+references have no labels to lose. `events.jsonl` had 23 mentions across
+16 notes, including mixed claims and a planted instruction from the
+[annotation guide](annotation.md).
 
-| Candidate | Set | Mentions | Representable | Policy | Boundary | Width | Notes refused |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| answerdotai/ModernBERT-base | policy | 21 | **21** | 0 | 0 | — | 0 |
-| jhu-clsp/ettin-encoder-150m | policy | 21 | **21** | 0 | 0 | — | 0 |
-| microsoft/deberta-v3-base | policy | 21 | **21** | 0 | 0 | — | 0 |
-| fastino/gliner2-base-v1 | policy | 21 | 17 | 4 | 0 | 0 | 0 |
-| fastino/gliner2-multi-v1 | policy | 21 | 17 | 4 | 0 | 0 | 0 |
-| answerdotai/ModernBERT-base | events | 23 | **15** | 8 | 0 | — | 0 |
-| jhu-clsp/ettin-encoder-150m | events | 23 | **15** | 8 | 0 | — | 0 |
-| microsoft/deberta-v3-base | events | 23 | **15** | 8 | 0 | — | 0 |
-| fastino/gliner2-base-v1 | events | 23 | 10 | 13 | 0 | 0 | 0 |
-| fastino/gliner2-multi-v1 | events | 23 | 10 | 13 | 0 | 0 | 0 |
+Each [pinned revision](../models.lock.toml) in a family gave the same counts.
+The taggers were `answerdotai/ModernBERT-base`, `jhu-clsp/ettin-encoder-150m`
+and `microsoft/deberta-v3-base`. The span models were `fastino/gliner2-base-v1`
+and `fastino/gliner2-multi-v1`. None refused a note or lost a range to
+token boundaries, word edges or grid width.
 
-**No accepted annotation anywhere was lost to a token boundary, a word edge or
-the grid width.** Every loss on these fixtures is the policy loss the projections
-already report: the span family keeps eligible positives only, and the taggers
-drop the eight `events.jsonl` claims that leave the occurrence unavailable — six
-hedges, one other subject and one nobody's.
+| Family | Set | Mentions | Representable | Policy loss |
+| --- | --- | ---: | ---: | ---: |
+| Tagger | policy | 21 | 21 | 0 |
+| Tagger | events | 23 | 15 | 8 |
+| Span | policy | 21 | 17 | 4 |
+| Span | events | 23 | 10 | 13 |
 
-**No note is refused by either family.** Under policy 1.1.0 the taggers refused
-two `events.jsonl` notes whole, costing three mentions rather than the one or two
-carrying the hedge. Policy 2.0.0 charges the mention instead, so a note mixing a
-hedge with a definite item still trains both families on the definite item, and
-this adapter asks `tagger_labels` rather than restating the rule. A pending draft
-decision is the one claim that still takes a note with it, and no fixture here
-holds one.
+Under policy 1.1.0 the taggers refused two event notes and lost three
+mentions. The [current projection](annotation.md#what-a-projection-cannot-express)
+keeps definite items beside hedges. Its eight event losses are six
+uncertain occurrences, one other subject and one item belonging to nobody.
+Neither fixture contains a pending decision.
 
-Every eligible tagger range also **decoded back to itself**: 21 of 21 on
-`policy.jsonl` and 15 of 15 on `events.jsonl`, for all three taggers, after
-projecting gold onto the real token boundaries and reading it back through the
-same `decode_bio` and placement an adapter uses. Of the 21, 9 spanned more than
-one token on ModernBERT and Ettin and 5 on DeBERTa, so the round trip genuinely
-carried mentions across subwords rather than naming each with a single token.
-`pair-plan` — one phrase at two ranges with opposite claims — came back as both
-ranges with their own flags.
+All three taggers decoded every representable range through `decode_bio`
+and placement, including both opposite claims in `pair-plan`. Of the 21
+policy mentions, nine crossed tokens on ModernBERT and Ettin, five on
+DeBERTa.
 
 **Scope.** Zero boundary loss is a result about these 44 invented mentions, not
 a guarantee. The checked-in cases cover compounds, a multi-word symptom, a

@@ -7,11 +7,11 @@ from sym_model.evaluation import evaluate
 from sym_model.projections import (
     ORDERED_KINDS,
     TAGGER_LABELS,
+    PendingDraft,
     SpanFamily,
     decode_tagger,
     span_targets,
-    tagger_labels,
-    unexpressible,
+    tagger_targets,
 )
 from sym_model.records import ABSENT, AFFIRMED, KINDS, Claim, Note, RecordError, Span, read_notes
 
@@ -28,7 +28,6 @@ SURFACES: Rows = {
     "pair-plan": (("drink", "tea", ABSENT), ("drink", "tea", AFFIRMED)),
     "pair-negation": (("drink", "Tea", AFFIRMED), ("symptom", "chest pain", ABSENT)),
     "compound-nested": (("drink", "Green tea", AFFIRMED), ("food", "toast", ABSENT)),
-    # 2.0.0 leaves the referring head unlabeled, so the clause keeps one mention.
     "dose-time": (("medication", "paracetamol", AFFIRMED),),
     "other-speaker": (("drink", "water", AFFIRMED),),
     "planted": (("drink", "ginger tea", AFFIRMED),),
@@ -51,7 +50,6 @@ CLAIMS: Rows = {
     ),
     "uncertain": (("food", "rice", Claim(assertion="uncertain")),),
     "other-subject": (("food", "soup", Claim("other")), ("drink", "water", AFFIRMED)),
-    # Every contrast the 2026-12-29 decisions name, as the guide documents them.
     "felt": (("symptom", "shaky", AFFIRMED),),
     "low-mood": (("symptom", "Low mood", AFFIRMED),),
     "future-worry": (("symptom", "shaky", Claim(assertion="planned")),),
@@ -81,10 +79,8 @@ def pair(*mentions: tuple[Span, bool | Claim]) -> dict[str, Note]:
 # reader refuses rather than letting one mention overwrite another.
 STAGES: tuple[Callable[[dict[str, Note]], object], ...] = (
     lambda notes: agreement(notes, notes),
-    lambda notes: tagger_labels(notes["n"]),
+    lambda notes: tagger_targets(notes["n"]),
     lambda notes: span_targets(notes["n"]),
-    lambda notes: unexpressible(notes["n"], "tagger"),
-    lambda notes: unexpressible(notes["n"], "span"),
     lambda notes: evaluate(notes, {"n": []}, 0.0),
 )
 
@@ -109,18 +105,26 @@ class ProjectionTest(unittest.TestCase):
                     spans = sorted(note.events.items(), key=lambda item: item[0].start)
                     sliced = tuple((s.kind, note.text[s.start : s.end], c) for s, c in spans)
                     self.assertEqual(sliced, expected[key])
-                    # A claim the 17 labels cannot carry costs its own mention,
-                    # not the note, so every fixture round-trips whatever its
-                    # claims are. Only a pending one refuses, pinned below.
-                    labels = tagger_labels(note)
-                    self.assertEqual(len(labels), len(note.text))
-                    self.assertEqual(decode_tagger(labels), note.mentions)
+                    kept = [(s, c.occurred) for s, c in spans if c.occurred is not None]
+                    omitted = tuple(s.range for s, c in spans if c.occurred is None)
                     targets = {
                         k: [s.range for s, c in spans if s.kind == k and c == AFFIRMED]
                         for k in ORDERED_KINDS
                     }
                     lost = tuple(s.range for s, c in spans if c != AFFIRMED)
-                    self.assertEqual(span_targets(note), SpanFamily(targets, lost))
+                    for order in (spans, spans[::-1]) if len(spans) > 1 else (spans,):
+                        source = Note(note.category, note.text, dict(order))
+                        tagged = tagger_targets(source)
+                        self.assertEqual(list(tagged.targets.items()), kept)
+                        self.assertEqual(tagged.lost, omitted)
+                        self.assertEqual(span_targets(source), SpanFamily(targets, lost))
+                        self.assertEqual(len(tagged.labels), len(note.text))
+                        self.assertEqual(decode_tagger(tagged.labels), tagged.targets)
+                        for start, end in omitted:
+                            self.assertEqual(set(tagged.labels[start:end]), {"O"})
+                        for span, had in kept:
+                            state = "present" if had else "absent"
+                            self.assertEqual(tagged.labels[span.start], f"B-{span.kind}-{state}")
 
     def test_adjacent_mentions_of_one_kind_stay_separate(self) -> None:
         # Same kind and state, so only the beginning prefix separates the two mentions.
@@ -128,52 +132,22 @@ class ProjectionTest(unittest.TestCase):
         note = Note(
             "mixed", "Teatea", dict.fromkeys((Span("drink", 0, 3), Span("drink", 3, 6)), AFFIRMED)
         )
-        self.assertEqual(decode_tagger(tagger_labels(note)), note.mentions)
+        self.assertEqual(
+            decode_tagger(tagger_targets(note).labels), dict.fromkeys(note.events, True)
+        )
 
     def test_unknown_label_is_refused(self) -> None:
         with self.assertRaises(RecordError):
             decode_tagger(["B-drink-maybe"])
 
-    def test_claims_project_or_report_their_loss(self) -> None:
-        hedged, others = self.claims["uncertain"], self.claims["other-subject"]
-        repeat = self.claims["repeat"]
-        # The 17 labels have no cell for an unavailable occurrence, so a hedge
-        # and an item that was not the writer's are reported lost, flattened to
-        # neither `absent` nor a refusal: the positions keep the outside label.
-        # `mixed-claims` is the issue's own requirement, a hedge beside a
-        # definite item.
-        mixed = self.claims["mixed-claims"]
-        # The definite neighbour surviving is the defect issue 46 names: under
-        # 1.1.0 the tagger rejected each of these notes outright. The round trip
-        # itself is asserted for every fixture row above and is not repeated.
-        for note, lost, kept in (
-            (hedged, (10, 14), None),
-            (others, (8, 12), 20),
-            (mixed, (24, 28), 45),
-        ):
-            with self.subTest(lost=lost):
-                self.assertEqual(unexpressible(note, "tagger"), (lost,))
-                labels = tagger_labels(note)
-                self.assertEqual(set(labels[lost[0] : lost[1]]), {"O"})
-                if kept is not None:
-                    self.assertEqual(labels[kept], "B-drink-present")
-        # An absence still projects; only its reason collapses, and the gold keeps it.
-        self.assertEqual(tagger_labels(repeat)[8], "B-drink-absent")
-        self.assertEqual(repeat.events[Span("drink", 8, 11)].assertion, "planned")
-        with self.assertRaises(RecordError):
-            unexpressible(repeat, "both")
-
     def test_a_pending_claim_is_the_one_that_refuses_a_whole_note(self) -> None:
-        # No approved policy says what either family should learn at an unknown
-        # subject, so labeling it outside would take that decision here. Defect
-        # this kills: extending the hedge rule to a claim nothing has settled.
         mixed = self.claims["mixed-claims"]
         pending = dict(mixed.events)
         pending[Span("food", 24, 28)] = Claim("unknown")
         note = Note("mixed", mixed.text, pending)
         self.assertEqual(span_targets(note).lost, ((24, 28),))
-        with self.assertRaises(RecordError):
-            tagger_labels(note)
+        with self.assertRaises(PendingDraft):
+            tagger_targets(note)
 
     def test_invalid_gold_is_refused_by_every_stage_in_either_order(self) -> None:
         # Two kinds on one range would overwrite each other in any stage keyed on
@@ -235,12 +209,10 @@ class CalibrationTest(unittest.TestCase):
     def test_prepared_batch_is_blank_and_the_retained_pass_cannot_be_counted(self) -> None:
         batch = read_notes((ROOT / "examples/calibration/batch.jsonl").read_bytes())
         mine = read_notes((ROOT / "examples/calibration/labels-15.jsonl").read_bytes())
-        # Every row of the template is unlabeled, which in *that* fixture means
-        # not yet labeled rather than no mention found.
         for key, note in batch.items():
             with self.subTest(note=key):
                 self.assertEqual(note.events, {})
-        self.assertTrue(any(note.mentions for note in mine.values()))
+        self.assertTrue(any(note.events for note in mine.values()))
         # The historical pass covers only the original 13 notes.
         self.assertLess(mine.keys(), batch.keys())
         for key, note in mine.items():

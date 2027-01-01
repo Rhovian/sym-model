@@ -30,9 +30,7 @@ CASES: tuple[tuple[str, str, tuple[str, ...], int], ...] = (
     # Longest match wins, so the `ache` inside `headache` is not a second
     # mention, and a term with two kinds is abstained on rather than guessed.
     ("the longest match wins", "A headache, then ginger.", ("symptom headache",), 1),
-    # And the cost of the same decision: hedged *consumption* is not an absence,
-    # so no cue in this lexicon withholds it and the draft survives as a wrong
-    # item under `uncertain_items`. An uncertainty cue belongs to issue 24.
+    # Issue 24 tracks the wrong draft on uncertain consumption.
     (
         "a hedge is no absence cue, so the rules keep it",
         "Can't remember if I had tea.",
@@ -44,13 +42,8 @@ CASES: tuple[tuple[str, str, tuple[str, ...], int], ...] = (
 
 class RulesTest(unittest.TestCase):
     def test_the_guide_symptom_examples_survive_the_real_context_rules(self) -> None:
-        # The guide's own worked text. `shaky` is not in the lexicon, so the
-        # rules are given the claim a dictionary would hand them. Defect this
-        # kills: a context rule reading a hedge as an absence and dropping the
-        # one symptom the guide calls eligible. The third row is the one that
-        # bites — in the guide's text the comma puts `I think` outside the
-        # clause read for `shaky`, so an "I think" absence cue would survive the
-        # first row while suppressing a hedge that shares the clause.
+        # Supply the prediction because the lexicon lacks `shaky`. Only the last
+        # case puts the hedge and symptom in the same clause.
         for text, at, kept in (
             ("Felt a bit shaky, I think.", (11, 16), True),
             ("Worried I'll get shaky tomorrow.", (17, 22), False),

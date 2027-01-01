@@ -2,7 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from . import rules
 from .records import (
@@ -102,6 +102,7 @@ class Finding:
     note: str
     reason: str
     span: Span
+    revision: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -141,22 +142,6 @@ def _reason(span: Span, index: dict[tuple[int, int], tuple[str, Claim]]) -> str:
         # which is why this reason sits outside `CONFIRMED`.
         return "uncertain_items"
     return "false_events"  # the writer's own words, labeled as not having reached them
-
-
-def _verdict(
-    note: str,
-    span: Span,
-    index: dict[tuple[int, int], tuple[str, Claim]],
-    outstanding: dict[tuple[str, tuple[int, int]], str],
-) -> str:
-    """Consume one verdict only if the original draft needed review."""
-    reason = _reason(span, index)
-    verdict = outstanding.pop((note, span.range), None)
-    if verdict is None:
-        return reason
-    if reason not in UNRESOLVED:
-        raise RecordError("only an unresolved draft can be adjudicated")
-    return verdict
 
 
 def _draftable(claims: list[Prediction]) -> set[Span]:
@@ -284,11 +269,11 @@ def evaluate(
     stage: str = "filtered",
     cutoff: str | None = None,
     matching: dict[str, object] | None = None,
-    resolutions: Mapping[tuple[str, tuple[int, int]], str] | None = None,
+    resolutions: Mapping[Finding, str] | None = None,
 ) -> Scores:
     """Apply private verdicts to unresolved drafts without altering the gold.
 
-    Each key pairs a note ID with a predicted range from this run.
+    Each key must match an unresolved finding from this run.
     """
     if not 0 <= threshold <= 1:
         raise RecordError("threshold must be between 0 and 1")
@@ -308,8 +293,6 @@ def evaluate(
     resolved = dict(resolutions or {})
     if any(verdict not in VERDICTS for verdict in resolved.values()):
         raise RecordError("a reviewer's verdict must name a reason they may assign")
-    if any(note not in notes for note, _ in resolved):
-        raise RecordError("a verdict names a note this run did not score")
 
     counts: Counter[str] = Counter()
     # Stage accounting, keyed `stage.count`, and the observation grades beside it.
@@ -397,12 +380,9 @@ def evaluate(
             counts["ramble_items"] += len(expected)
             counts["ramble_found"] += len(expected & drafts)
         # Before the conflict filter a range may still have two competing kinds.
-        if resolved and "conflicts" not in applied:
-            at = Counter(span.range for span in errors)
-            if any(n > 1 and (key, bounds) in resolved for bounds, n in at.items()):
-                raise RecordError("a verdict names a range this run drafted more than once")
+        at = Counter(s.range for s in errors) if resolved and "conflicts" not in applied else None
         # One entry per error. A suppressed mention is queued under that reason, not twice.
-        errs = [(_verdict(key, span, index, resolved), span) for span in errors]
+        errs = [(_reason(span, index), span) for span in errors]
         errs += [("suppressed_expected_mentions", span) for span in hidden & expected]
         # An expected mention still counts as missed, but is queued under the
         # conflict that withheld it rather than as a plain omission.
@@ -415,9 +395,17 @@ def evaluate(
         errs += [("contradicted_mentions", span) for span in conflicted.values()]
         errs += unsettled
         counts["unresolved_annotations"] += len(unsettled)
+        if not errs:
+            continue
+        revision = note.revision
         for reason, span in sorted(errs, key=lambda item: _order(item[1])):
-            counts[reason] += 1
-            queue.append(Finding(key, reason, span))
+            finding = Finding(key, reason, span, revision)
+            if reason in UNRESOLVED and finding in resolved:
+                if at is not None and at[span.range] > 1:
+                    raise RecordError("a verdict names a range this run drafted more than once")
+                finding = replace(finding, reason=resolved.pop(finding))
+            counts[finding.reason] += 1
+            queue.append(finding)
 
     if resolved:
         # Whatever is still outstanding settled nothing, which would quietly

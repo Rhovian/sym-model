@@ -13,6 +13,7 @@ from sym_model.evaluation import FLOW, OBSERVED
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ("examples/notes.jsonl", "examples/predictions.jsonl")
 BASELINE = "examples/baseline.jsonl"
+REPLAY_FIELDS = ("stop_after", "found", "items", "wrong_items", "wrong_notes")
 #: What a baseline publishes under `lineage.rules`, in order.
 BASELINE_STEPS = ("version", "matcher", "lexicon", "context", "kinds")
 SCORE = ("evaluate", *EXAMPLES, "--threshold", "0.70", "--candidate", "fixture")
@@ -100,7 +101,8 @@ class CommandTest(unittest.TestCase):
             self.assertIn("outside the checkout", run("--review", str(ROOT)).stderr)
             self.assertEqual(run("--review", str(work / "queue.json")).returncode, 0)
             queue = json.loads((work / "queue.json").read_text())
-            self.assertEqual([(e["note"], e["reason"]) for e in queue], [(NOTE_ID, "false_events")])
+            span = {"kind": "food", "start": 8, "end": 13}
+            self.assertEqual(queue, [{"note": NOTE_ID, "reason": "false_events", "span": span}])
 
             contents = (work / "runs/trial.json").read_text()
             report = json.loads(contents)
@@ -112,19 +114,11 @@ class CommandTest(unittest.TestCase):
                 self.assertNotIn(private, contents)
 
     def test_the_rules_baseline_runs_end_to_end_and_accounts_for_every_stage(self) -> None:
-        # The real matcher and rules on the invented fixtures. Defects this
-        # kills: a baseline that drafts whatever the dictionary matched; stage
-        # counts that credit a rule for a claim the threshold had already
-        # dropped; a replay whose final counts do not match the accounting
-        # beside it; and a rules-only run reporting model or training evidence.
-        notes = str(ROOT / "examples/baseline.jsonl")
-        done = cli("baseline", notes, "--threshold", "0.70", "--replay", cwd=ROOT)
+        done = cli("baseline", BASELINE, "--threshold", "0.70", "--replay", cwd=ROOT)
         self.assertEqual(done.returncode, 0, done.stderr)
         report: dict[str, Any] = json.loads(done.stdout)
         block, metrics = report["accounting"], report["metrics"]
         stages = {row["stage"]: row for row in block["stages"]}
-        # Every stage the scorer applied, with a real error prevented by each
-        # rule stage and a real item lost by the threshold and by `context`.
         self.assertEqual(
             {
                 name: tuple(stages[name][field] for field in ("evidence", *FLOW))
@@ -137,22 +131,23 @@ class CommandTest(unittest.TestCase):
                 "kinds": ("measured", 5, 4, 1, 1, 0),
             },
         )
-        # The dictionary abstained on the one term it gives two kinds, so that
-        # item is missed rather than drafted under a guess.
         self.assertEqual(block["matching"]["abstained"], 1)
         self.assertEqual((metrics["found"], metrics["items"], metrics["wrong_items"]), (4, 7, 0))
         # Observed positives are either drafted or charged to exactly one stage.
         lost = sum(stages[name]["correct_items_lost"] or 0 for name in stages)
         self.assertEqual(block["understanding"]["correct_positive"], metrics["found"] + lost)
         self.assertEqual(stages["drafts"]["left"], metrics["found"] + metrics["wrong_items"])
-        # The replay scores the same predictions with the pipeline cut short, so
-        # the trade each stage makes is measured rather than read off the row.
-        cuts = {row["stop_after"]: (row["found"], row["wrong_items"]) for row in block["replay"]}
         self.assertEqual(
-            (cuts["occurrence"], cuts["context"], cuts["kinds"]), ((5, 8), (4, 1), (4, 0))
+            [tuple(row.get(k) for k in REPLAY_FIELDS) for row in block["replay"]],
+            [
+                ("deduplication", 6, 7, 8, 5),
+                ("confidence", 5, 7, 8, 5),
+                ("conflicts", 5, 7, 8, 5),
+                ("occurrence", 5, 7, 8, 5),
+                ("context", 4, 7, 1, 1),
+                ("kinds", 4, 7, 0, 0),
+            ],
         )
-        self.assertEqual(cuts["kinds"], (metrics["found"], metrics["wrong_items"]))
-        # A rules-only run identifies what ran and claims nothing it has not got.
         lineage = report["lineage"]
         self.assertEqual((lineage["run_type"], lineage["stage"]), ("rules", "raw"))
         self.assertEqual(lineage["rules"]["version"], block["matching"]["lexicon_version"])
@@ -162,12 +157,18 @@ class CommandTest(unittest.TestCase):
             self.assertNotIn(private, done.stdout)
 
     def test_a_prefiltered_pass_reports_no_rule_evidence(self) -> None:
-        # Defect: a pass a context or kind filter already pruned scored as
-        # though this run's rules had done the work, which would report filter
-        # rows and observation grades for a step the scorer never saw.
-        # The per-stage null counts are asserted in the scorer's own tests; what
-        # this one covers is the report the CLI actually writes.
-        report: dict[str, Any] = json.loads(score(*EXAMPLES, "0.70", cwd=ROOT).stdout)
+        done = score(*EXAMPLES, "0.70", "--replay", cwd=ROOT)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        report: dict[str, Any] = json.loads(done.stdout)
+        self.assertEqual(
+            [tuple(row.get(k) for k in REPLAY_FIELDS) for row in report["accounting"]["replay"]],
+            [
+                ("deduplication", 2, 2, 1, 1),
+                ("confidence", 2, 2, 0, 0),
+                ("conflicts", 2, 2, 0, 0),
+                ("occurrence", 2, 2, 0, 0),
+            ],
+        )
         self.assertIsNone(report["accounting"]["understanding"])
         self.assertIsNone(report["accounting"]["matching"])
         # The build decides the required provenance; the stage does not.

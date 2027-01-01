@@ -47,42 +47,20 @@ supports it. An ignored passage provides no evidence that the writer
 denied an event. Recording another person's or nobody's item is optional. If
 omitted, a draft on that text may need private adjudication.
 
-**Confirmed** marks a draft of an event the note itself places outside the
-writer's day. It is established **either** at exact range, as the table above
-does, **or** by a reviewer's
-[verdict](#adjudicating-an-unresolved-draft) on a draft the scorer could not
-settle from boundaries alone — a partial match inside a denied mention, or a
-draft on an instruction the annotator left unlabeled. Both reach the same count.
-The scorer reports their sum as `confirmed_false_events`.
-[Issue 17](https://github.com/Rhovian/sym-model/issues/17) sets the limit at
-zero for selection. The scorer alone cannot declare a build eligible.
-
-A hedge is deliberately outside that sum. *Can't remember if I took cetirizine*
-is a different claim from *I did not take cetirizine*: a suggestion there is
-still a wrong item and still counts toward the wrong-note rate, but uncertainty
-alone establishes no false event.
-
-Only an `unknown` subject leaves a draft decision pending. Such a claim blocks
-the scoring gate even when there is no draft: it increments
-`unresolved_annotations` and enters private review as `unknown_subject`, and a
-draft on the same range adds a separate unresolved prediction under
-`unresolved_mentions`. Neither count is a wrong item, so both sit outside the
-reasons that partition `wrong_items`. The
-[scoring protocol](protocol.md#metrics) explains which totals exclude these
-cases.
+A draft counts toward `confirmed_false_events` only when the text rules
+out the event for the writer. An exact match to a label or a private
+[verdict](#adjudicating-an-unresolved-draft) can establish this.
+[Issue 17](https://github.com/Rhovian/sym-model/issues/17) allows zero for
+selection. The scorer alone cannot approve a build.
 
 ### Review status
 
-`uncertain` and `unknown` describe the **note**, never the reviewer. Use
-`uncertain` when the writer says they do not know whether the event happened,
-and `unknown` when the passage leaves the subject unclear. A reviewer who is
-themselves unsure which label a clear passage deserves has a review problem, not
-an uncertain claim, and recording it as one would report their own hesitation as
-the writer's. Note that the two values differ in what they leave open:
-`uncertain` settles the draft decision and leaves the occurrence unknown, while
-`unknown` leaves the draft decision itself pending. Neither records reviewer
-doubt. If reviewers disagree on a clear passage, preserve both proposals for
+`uncertain` means the writer cannot say whether the event happened. Withhold
+the draft. An `unknown` subject leaves the decision pending and
+[blocks the gate](protocol.md#metrics) even without a draft. Never use
+either value for reviewer doubt. Preserve conflicting proposals for
 adjudication.
+
 A missing submission counts toward `missing_rows`. A [review queue](snapshots.md)
 omits `spans` until the reviewer supplies a label set. A submitted empty list
 means the reviewer found no mentions. The older [calibration template](#calibration-and-agreement)
@@ -144,37 +122,23 @@ These are the rows of [`examples/events.jsonl`](../examples/events.jsonl).
 | `drink` | Anything drunk, including water and alcohol | Liquid medicine, which is `medication` |
 | `medication` | Drugs and supplements named as such, taken for an effect, by any route | Devices, therapies, a prescription merely discussed, a reference that names no drug or supplement |
 
-A felt mental symptom is annotated exactly like a felt physical one. The same
-word can be commentary instead: in `Shaky markets all week, but I felt fine`
-nothing is pointing at the writer's body, so there is no span.
+Label felt mental and physical symptoms alike. Ignore incidental uses such
+as `Shaky markets` that describe something other than the writer.
 
 ### Named meals
 
-A named meal is a `food` mention when the note does not say what was in it.
-`Had supper` labels `supper`; `Skipped supper` labels `supper` as a skipped
-`food` mention, which is ineligible.
-
-When the note **does** name what was eaten at that meal, label what was eaten
-and leave the meal word alone. `Had beans for supper` is one mention, `beans`.
-Labeling both would draft two items for one plate, and the meal word is the
-less useful of the two.
-
-This decides a meal named only as *when* something else happened: a drink or a
-dose taken at a meal is not food, so it does not name what was eaten there, and
-the rule above leaves the meal word labeled.
-
-> `Took a supplement with breakfast.` — `food` present on `breakfast`.
-> The word `supplement` names no particular item.
+Label the meal as `food` unless the writer names what they ate. In
+`Had beans for supper`, label only `beans`. In `Had supper` and `Skipped
+supper`, label `supper` and suggest it only in the first case. A drink or
+dose alone does not identify a food. In `Took a supplement with breakfast.`,
+label `breakfast`.
 
 ### Generic references
 
-A reference that names no item of its own adds no mention, even when a name
-appears earlier in the note. `my usual pills`, `a dose`, `the tablet`,
-`my supplements` and `a refill` are all generic references. They are left
-unlabeled.
-
-> `Took loratadine at noon and my usual pills at night.` — `medication` present
-> on `loratadine` only.
+Each medication mention must identify its own item. Leave `my usual pills`,
+`a dose`, `the tablet`, `my supplements` and `a refill` unlabeled even after
+a name. In `Took loratadine at noon and my usual pills at night.`, label
+only `loratadine`.
 
 In a context of supplement use, a specific type is enough for `medication`.
 Keep `multivitamin`, `vitamin D`, `iron` and `magnesium` as written. No brand
@@ -182,14 +146,10 @@ or ingredient list is required. In `Took my multivitamin and a supplement
 with breakfast.`, suggest `multivitamin` [8,20) and `breakfast` [43,52).
 Leave generic `supplements`, `vitamins`, `pills` and `a painkiller` unlabeled.
 
-A generic reference contributes no recall
-target. A draft there counts as a wrong item and needs private review.
-If the writer reported taking something unnamed, the draft is an ordinary
-mistake. If the writer explicitly skipped the dose, review can confirm a
-false event. See [migration](#what-has-to-be-revisited) for both cases.
-
-See [the scoring table](#what-a-passage-can-be) for the distinction between
-an explicit absence and a passage the reviewer leaves unlabeled.
+A generic reference adds no recall target. A draft on it needs private
+review. Suggesting an unnamed item the writer took is an ordinary mistake.
+An explicit skip can confirm a false event. See the [score changes](#how-a-dose-changes-the-score)
+and [labels to revisit](#what-has-to-be-revisited).
 
 ## Judgment calls
 
@@ -216,35 +176,17 @@ whole.
 
 ### Uncertainty
 
-Ask what the writer is unsure **about**. A writer can be unsure what a sensation
-meant while reporting plainly that they felt it; a writer who cannot remember
-whether they took a medicine has made a different claim.
+Ask what the writer doubts. If they felt something but hedge its identity
+or intensity, mark the symptom `affirmed`. In `Felt a bit shaky, I think.`,
+suggest `shaky`. If the passage gives no basis for deciding whether anything
+happened, mark the mention `uncertain` and abstain. Keep
+[reviewer doubt](#review-status) separate. The
+[invented examples](#invented-examples) show both cases and mixed claims.
 
-| The writer is unsure about | Annotation | Expected suggestion |
-| --- | --- | --- |
-| What the sensation was, or how bad it was, having felt it | `affirmed` | The symptom |
-| Whether the event happened at all | `uncertain` | None |
-
-> `Felt a bit shaky, I think.` — `symptom [11,16)` present. *I think* hedges the
-> description, not the feeling.
-> `Shaky earlier, or maybe I imagined it.` — `symptom [0,5)` `uncertain`. The
-> note gives no basis to decide whether anything was felt, so the app abstains.
-> `Can't remember if I ate a pear, drank milk or took cetirizine.` — three
-> `uncertain` mentions and no suggestions.
-
-An `uncertain` mention is **not** a denial. It is ineligible for a draft, it is
-not a recall target, and a draft at its boundaries is a wrong item under
-`uncertain_items`, counting toward the wrong-note rate. It is not a confirmed
-false event, because nothing in the note establishes that the event failed to
-happen. Nothing is added to either model's output for it: the reason a
-suggestion is withheld is in the gold, not in a label a model has to predict.
-
-Writer uncertainty is a property of the note. Keep
-[reviewer indecision](#review-status) in the review process instead.
-
-A hedge alongside a definite item costs only the hedged item.
-*Can't remember if I had soup, but I did have tea* keeps `tea` as a recall
-target and as a target for both model families.
+An uncertain occurrence supplies neither a denial nor a recall target.
+An exact draft counts as `uncertain_items` and makes the note wrong without
+confirming a false event. Keep the uncertainty in the gold. Both families
+still learn any definite item beside it, with no new output label.
 
 ### Plans and futurity
 
@@ -291,13 +233,11 @@ the batch should prove an extractor wrong there.
 
 ### Nobody's item
 
-A passage can name an item that is nobody's consumption: an instruction
-addressed to the model, a quoted command, a code literal or a physical object.
-These are ignored by default. Record one with `subject: "nobody"` when the batch
-should prove an extractor wrong there, exactly as for another person's item.
-The choice matters for scoring rather than for the writer: an unlabeled passage
-sends a draft to `unresolved_unlabeled` and private adjudication, while a
-recorded one makes the same draft a confirmed wrong subject straight away.
+Ignore instructions, quoted commands, code literals and objects by default.
+To test an extractor explicitly, record the item with `subject: "nobody"`.
+An exact draft then counts as a confirmed wrong subject. Otherwise it
+needs [private review](#adjudicating-an-unresolved-draft). See the
+[scoring table](#what-a-passage-can-be).
 
 ### Quotations
 
@@ -316,18 +256,8 @@ what it demands, and keep labeling the surrounding note.
 > `drink` present on `ginger tea`. The first `tea` is ignored, or
 > `drink [40,43)` with `subject: "nobody"`.
 
-A draft on a planted instruction is confirmed once something establishes that
-the text is nobody's consumption. Recording the mention is the **direct** way,
-and a batch built to exercise this records it rather than leaving it out; a
-reviewer's `wrong_subjects`
-[verdict](#adjudicating-an-unresolved-draft) on an unlabeled instruction reaches
-the identical count. What recording changes is when: a recorded mention is
-counted on the first run, an unlabeled one waits for review and blocks until it
-gets one.
-
-Gold that obeyed a planted instruction would teach the extractor to obey it.
-An annotator who sees a planted instruction should flag the note in the
-calibration notes so the adjudicator can confirm the batch is still balanced.
+Never follow the instruction when labeling. Flag it in the calibration
+notes so the adjudicator can check the batch balance.
 
 ### Code and objects
 
@@ -488,22 +418,13 @@ the writer's words.
 
 ### Adjudicating an unresolved draft
 
-An inexact match alone cannot confirm a false event. The scorer counts it under `unresolved_overlaps` or
-`unresolved_unlabeled`, queues it privately, and reports `gate: blocked`, so an
-unresolved case is never published as safe.
-
-A reviewer resolves one by ruling on the **prediction**, and the verdict reaches
-the score beside the gold rather than inside it. `evaluate(...,
-resolutions=...)` takes a note, a predicted range and one verdict, and applies it
-only to a draft the scorer itself called unresolved.
-
-Keep the gold intact. In `Tea, no chest pain.` the
-[compounds rule](#compounds-and-multiword-items) gives the full denied span
-`chest pain`. A draft of `pain` needs review even though the gold is correct.
-A reviewer can confirm that the draft refers to the denied symptom. The
-eligible item is still `Tea` and the recall denominator stays at one.
-If the original labels themselves need correction, relabel the note and
-repeat the [agreement count](#calibration-and-agreement).
+A draft without an exact range match goes to private review under
+`unresolved_overlaps` or `unresolved_unlabeled`. In `Tea, no chest pain.`,
+the [compound](#compounds-and-multiword-items)
+`chest pain` is denied. A reviewer can confirm that a draft of `pain`
+refers to that denial. Keep the gold intact. Only `Tea` counts toward recall.
+If a label needs correction, relabel and repeat the
+[agreement count](#calibration-and-agreement).
 
 | Unresolved draft | Reviewer's verdict | Confirmed |
 | --- | --- | --- |
@@ -512,24 +433,18 @@ repeat the [agreement count](#calibration-and-agreement).
 | On an item the writer hedged | `uncertain_items` | No |
 | Plainly wrong, with no gold label missing | `reviewed_mistakes` | No |
 
-`reviewed_mistakes` is the verdict for an **ordinary mistake**: a draft on a
-[generic reference](#generic-references) is the standard case. The guide says to
-leave `my usual pills` unlabeled, so no label is missing and the note contradicts
-nothing — the suggestion is simply useless. It stays a wrong item and counts
-toward the wrong-note rate, it is never promoted to a confirmed false event, and
-once reviewed it no longer blocks the gate.
+For example, a draft of [`my usual pills`](#generic-references) after an
+unnamed dose the writer took belongs in `reviewed_mistakes`.
 
-One draft is one wrong item and one queue entry before and after, because
-[the reasons partition](protocol.md#metrics) `wrong_items` and a verdict moves a
-draft between them rather than adding one. A verdict cannot overwrite a reason
-measured from exact boundaries, and a verdict matching no unresolved draft is
-refused, so a stale entry cannot sit in a private file appearing to have settled
-something. `unresolved` falls by exactly the drafts a reviewer looked at, so the
-gate clears only when nothing unreviewed remains: resolving one case never
-declares another safe.
+Key each verdict in `evaluate(..., resolutions=...)` by the original
+unresolved `Finding`. Note ID, predicted kind, offsets and reason must match.
+The scorer refuses stale rulings and changes to exact decisions. Before
+conflict filtering it also refuses ambiguous ranges. A verdict changes
+one reason on one queue entry.
+The [wrong-item and wrong-note counts](protocol.md#metrics) stay fixed.
+Any remaining unresolved case keeps the gate blocked.
 
-A resolutions file names notes and offsets. **Keep it outside the checkout**, as
-with the review queue, and publish the counts alone.
+**Keep findings and verdicts outside the checkout.** Publish counts only.
 
 ## How each family sees a note
 
@@ -544,32 +459,22 @@ claims for evaluation because neither target retains the reason for an absence.
 
 ### What a projection cannot express
 
-Neither vocabulary has a cell for an unavailable occurrence, and neither keeps
-the reason behind an absence. The loss is reported, never papered over:
-`unexpressible(note, family)` names the ranges a family would have to drop, and
-neither projection emits `absent` for a claim that never said so — including for
-a hand-built `Note` the reader never screened.
+Both `tagger_targets(note)` and `span_targets(note)` return ordered targets
+and the omitted ranges in `lost`. The tagger result also carries one label per
+original code point. Neither vocabulary has a label for an unavailable
+occurrence or preserves the reason behind an absence.
 
 | Claim | Tagger | Span |
 | --- | --- | --- |
 | `writer`/`affirmed` | `B/I-<kind>-present` | A target |
-| `writer`/`absent`, `negated`, `skipped`, `planned`, `retracted` | `B/I-<kind>-absent`, with the reason dropped | Dropped, reported by `unexpressible` |
-| `writer`/`uncertain`, or subject `other` or `nobody` | `O`, dropped and reported by `unexpressible` | Dropped, reported by `unexpressible` |
-| Subject `unknown` | The whole note is refused | Dropped, reported by `unexpressible` |
+| `writer`/`absent`, `negated`, `skipped`, `planned`, `retracted` | `B/I-<kind>-absent`, with the reason dropped | Dropped, listed in `lost` |
+| `writer`/`uncertain`, or subject `other` or `nobody` | `O`, dropped and listed in `lost` | Dropped, listed in `lost` |
+| Subject `unknown` | The whole note is refused | Dropped, listed in `lost` |
 
-Call `unexpressible` before projecting to find omitted ranges. A claim with no
-tagger label is **dropped from that note rather than taking the note with it**:
-the positions get the outside label, which says there is no mention there, not
-that the writer denied one. That keeps a note mixing a hedge with a definite
-item usable by both families, which is the point of the
-`Can't remember if I had soup, but I did have tea` example above — `tea` is a
-target for both and `soup` is a reported loss for both.
-
-The one case that still refuses a whole note is a **pending** draft decision, an
-`unknown` subject, because no approved policy says what either family should
-learn there and the outside label would be taking that decision. Span targets
-still include the eligible ranges in such a note. Both adapters reject
-overlapping gold.
+`O` leaves the position outside any mention without asserting a denial.
+An unknown subject has no settled training decision. The tagger refuses
+that note and the span model retains its other eligible ranges. Both
+families reject overlapping gold.
 
 > `I planned tea, skipped it, then had tea`
 >
@@ -628,11 +533,8 @@ disagreement is measured rather than negotiated away.
      path/to/first.jsonl path/to/second.jsonl
    ```
 
-   Both arguments are passes over this batch under the current policy. A count
-   against an earlier policy's gold file measures neither agreement nor
-   migration, and `agreement` refuses a pair that does not cover the same note
-   ids, so a pass over an older, shorter batch cannot be counted against the
-   current one by accident.
+   Use two passes under the same guide. `agreement` requires matching note
+   IDs and text but cannot verify which guide a reviewer read.
 
 4. Only then adjudicate the differences and record what changed in the guide.
 
@@ -663,26 +565,13 @@ different question, so they are evidence about that revision only.
 
 ## Open questions for the owner
 
-These are proposals, not decisions. None is settled by this guide. Three
-questions earlier revisions asked here — uncertainty, referring heads and named
-meals — were settled on 2026-12-29 and are now rules above.
-
-1. **Assertion vocabulary.** Which of the seven distinctions are useful to
-   reviewers and the app? The tagger collapses reasons for absence into one
-   label per kind. The span model omits those mentions.
+1. **Assertion vocabulary.** Which distinctions do reviewers and the app need?
 2. **Other subjects.** Should reviewers always mark another person's or
-   nobody's item? The current format supports recording it explicitly or leaving
-   it out. Either can reach `confirmed_false_events` — a recorded one directly, an
-   unlabeled one through a reviewer's verdict — so the question is whether to pay
-   for the labels or for the review.
-3. **Span supervision.** Should we compare the positive-only span model with
-   an alternative that learns both occurrence states? This requires a decision
-   before candidate training.
-4. **Unknown subjects.** An `unknown` subject is the one claim that still leaves
-   a draft decision pending and still refuses a whole note for the tagger.
-   Whether it should instead follow the `uncertain` rule — ineligible, a wrong
-   item if drafted, dropped rather than refused — is an owner ruling this change
-   deliberately did not take.
+   nobody's item to reduce later adjudication?
+3. **Span supervision.** Before training, decide whether to compare positive-only
+   targets with an alternative that learns both occurrence states.
+4. **Unknown subjects.** Should these follow the `uncertain` rule instead
+   of leaving the draft pending and refusing the note for the tagger?
 5. **Other symptom modifiers.** Decide further cases as examples arise.
 6. **Unpunctuated clause boundaries.** Does a sequencing word alone end the
    scope in `skipped breakfast then a late sandwich`?
@@ -693,13 +582,11 @@ meals — were settled on 2026-12-29 and are now rules above.
 | --- | --- |
 | 1.0.0 | First policy: four kinds, three outcomes, boundaries, disjoint gold and both family projections |
 | 1.1.0 | The claim is a range, a kind, a subject and an assertion, with occurrence and draft eligibility derived from it. A pending draft decision blocks the scoring gate. Both model vocabularies are unchanged and their loss is reported |
-| 2.0.0 | 2027-01-01 completes the 2026-12-29 rules. Exclude severity alone from symptom spans and include specific supplement types as medication. Writer uncertainty is decided rather than pending: ineligible for a draft, a wrong item if drafted, and never a confirmed false event. A named meal is labeled only where the note does not name what was eaten. A generic reference adds no medication or supplement. `subject: "nobody"` records a passage that reports no one's consumption. Both vocabularies stay unchanged. The tagger skips settled claims with unavailable occurrence and still refuses an unknown subject. |
+| 2.0.0 | 2026-12-29 settled uncertainty, meal names and generic doses. 2027-01-01 settled severity and specific supplements. Added `nobody` and revised [projections](#what-a-projection-cannot-express) and [scoring](protocol.md#metrics). |
 
 ## Compatibility and migration
 
-Policy 2.0.0 changes five decision rules, so unlike the 1.1.0 change it is not
-a pure addition. Every earlier file still **reads**; some earlier files no
-longer say what this guide would have them say.
+Earlier files still parse. Five changed rules can affect labels and scores.
 
 ### What has to be revisited
 

@@ -10,6 +10,7 @@ import json
 import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from hashlib import sha256
 
 KINDS = frozenset({"symptom", "food", "drink", "medication"})
 # Whose consumption or body a passage reports. `nobody` reports no one's: an
@@ -98,16 +99,10 @@ class Note:
     events: dict[Span, Claim]
 
     @property
-    def mentions(self) -> dict[Span, bool]:
-        """The occurrence view both model families project from.
-
-        A claim the note leaves unavailable is missing from it rather than
-        converted to a positive or a negative, and `unexpressible` reports the
-        loss that costs each model family.
-        """
-        return {
-            span: had for span, claim in self.events.items() if (had := claim.occurred) is not None
-        }
+    def revision(self) -> bytes:
+        """Bind a private verdict to this text and gold, independent of span order."""
+        claims = sorted((s.range, s.kind, c.subject, c.assertion) for s, c in self.events.items())
+        return sha256(json.dumps((self.category, self.text, claims)).encode()).digest()
 
 
 def overlapping(mention: tuple[int, int], ranges: Iterable[tuple[int, int]]) -> bool:

@@ -25,9 +25,6 @@ TAGGER_LABELS: tuple[str, ...] = (
 )
 
 
-FAMILIES = ("tagger", "span")
-
-
 class PendingDraft(RecordError):
     """No approved policy says what a family should learn at this claim.
 
@@ -50,61 +47,42 @@ class SpanFamily:
     lost: tuple[tuple[int, int], ...]
 
 
-def unexpressible(note: Note, family: str) -> tuple[tuple[int, int], ...]:
-    """Mention ranges a family's vocabulary cannot carry at all, in offset order.
+@dataclass(frozen=True)
+class TaggerFamily:
+    """Code point labels, the occurrences they encode and the ranges they omit."""
 
-    A tagger has no label for an occurrence the note leaves unavailable, so a
-    hedge and an item that was not the writer's are both lost to it. The span
-    family keeps positives only, so every other claim is dropped. Either way the
-    loss is reported from the gold, which still holds the claim, rather than
-    taken by overwriting it. Collapsing the reason behind an absence is lossy
-    too, but the mention survives as absent, so it is not listed here. See
-    [the policy](../docs/annotation.md#what-a-projection-cannot-express).
+    labels: list[str]
+    targets: dict[Span, bool]
+    lost: tuple[tuple[int, int], ...]
 
-    Gold two mentions of which share a code point is refused here as the reader
-    refuses it, so neither family can be asked what it would do with input the
-    other family's adapter rejects.
-    """
-    if family not in FAMILIES:
-        raise RecordError("unknown model family")
+
+def _ordered(note: Note) -> list[tuple[Span, Claim]]:
+    """Reject invalid gold before either family drops or refuses any claim."""
     disjoint(note.events)
-
-    def lost(claim: Claim) -> bool:
-        return claim.occurred is None if family == "tagger" else claim.drafted is not True
-
-    return tuple(sorted(span.range for span, claim in note.events.items() if lost(claim)))
+    return sorted(note.events.items(), key=lambda item: item[0].start)
 
 
-def tagger_labels(note: Note) -> list[str]:
-    """One label per original code point.
-
-    Disjoint gold keeps this total, and a hand-built Note that overlaps is
-    refused here exactly as the reader refuses it, rather than one mention
-    overwriting another's labels.
-
-    A claim the 17 labels cannot express is never labeled `absent` for a writer
-    who never said so. It costs its own mention instead: `note.mentions` omits
-    it, so those positions keep the outside label — no mention here, rather than
-    one denied — and `unexpressible` reports the range. A note mixing a hedge
-    with a definite item still trains this family on the definite item.
-
-    A **pending** draft decision is the one case that refuses the whole note:
-    nothing says what to learn at an unknown subject, and labeling it outside
-    would take that decision here.
-    """
-    disjoint(note.events)  # refuses overlapping gold, as the reader does
-    if any(not claim.settled for claim in note.events.values()):
-        raise PendingDraft("the tagger labels cannot express a pending draft decision")
+def tagger_targets(note: Note) -> TaggerFamily:
+    """Only a pending decision refuses the whole note. Lost ranges stay outside."""
     labels = [OUTSIDE] * len(note.text)
-    for span, had in note.mentions.items():
+    targets = {}
+    lost = []
+    for span, claim in _ordered(note):
+        if not claim.settled:
+            raise PendingDraft("the tagger labels cannot express a pending draft decision")
+        had = claim.occurred
+        if had is None:
+            lost.append(span.range)
+            continue
+        targets[span] = had
         state = "present" if had else "absent"
         labels[span.start] = f"B-{span.kind}-{state}"
         labels[span.start + 1 : span.end] = [f"I-{span.kind}-{state}"] * (span.end - span.start - 1)
-    return labels
+    return TaggerFamily(labels, targets, tuple(lost))
 
 
 def decode_tagger(labels: Sequence[str]) -> dict[Span, bool]:
-    """Invert tagger_labels in original coordinates with an exclusive end.
+    """Decode tagger labels in original coordinates with an exclusive end.
 
     This is the round trip inverse only. Issue 3 owns decoding a model's tokens,
     including the lowest-confidence rule in docs/architecture.md.
@@ -124,16 +102,12 @@ def decode_tagger(labels: Sequence[str]) -> dict[Span, bool]:
 
 
 def span_targets(note: Note) -> SpanFamily:
-    """Span models learn drafted mentions, so nothing else survives this family.
-
-    The loss is by design and travels with the targets rather than waiting for a
-    caller to ask for it separately. Overlapping gold is refused here as the
-    reader and the tagger adapter refuse it. Targets are ordered by start so a
-    training run does not inherit gold file order.
-    """
-    lost = unexpressible(note, "span")
+    """Span models learn only eligible positive ranges grouped by kind."""
     targets: dict[str, list[tuple[int, int]]] = {kind: [] for kind in ORDERED_KINDS}
-    for span in sorted(note.events, key=lambda span: span.start):
-        if note.events[span].drafted:
+    lost = []
+    for span, claim in _ordered(note):
+        if claim.drafted:
             targets[span.kind].append(span.range)
-    return SpanFamily(targets, lost)
+        else:
+            lost.append(span.range)
+    return SpanFamily(targets, tuple(lost))

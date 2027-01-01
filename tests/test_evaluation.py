@@ -1,5 +1,6 @@
 import unittest
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from sym_model.evaluation import (
@@ -12,6 +13,7 @@ from sym_model.evaluation import (
     Scores,
     evaluate,
 )
+from sym_model.projections import tagger_targets
 from sym_model.records import (
     ABSENT,
     AFFIRMED,
@@ -29,7 +31,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 type Predictions = dict[str, list[Prediction]]
 
-# Only offsets, kinds and the category reach the scorer. The texts are invented.
 TEA, RICE, TOAST = Span("drink", 0, 3), Span("food", 4, 8), Span("food", 8, 13)
 # "Tea, no chest pain." labels the drink present and the whole symptom absent.
 PAIN, INSIDE, AROUND = Span("symptom", 8, 18), Span("symptom", 14, 18), Span("symptom", 5, 18)
@@ -190,10 +191,6 @@ CASES = (
         "1 1 1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 1 0 0 0 1 0 0 0 1 0 pending_ruling",
     ),
     (
-        # The second December 29 contrast. Not a recall target and not a
-        # negative, but decided: a suggestion on it is a wrong item and a wrong
-        # note, and `confirmed_false_events` stays zero because the note
-        # establishes no false event. Under 1.1.0 this was pending and blocked.
         "a draft on a hedged item is a wrong item and no confirmed false event",
         notes({TEA: HEDGED}, "single"),
         drafts(TEA),
@@ -201,9 +198,6 @@ CASES = (
         "1 1 1 1 1 0 0 0 0 - 0 0 - 0 1 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0 1 0 undecided",
     ),
     (
-        # The one claim still pending, drafted **at its own boundaries**: not a
-        # wrong item, not a confirmed wrong subject, not an exact note. Defect
-        # this kills: extending the hedge rule to an unknown subject.
         "a draft on a pending mention is unresolved rather than wrong",
         notes({TEA: UNKNOWN}, "single"),
         drafts(TEA),
@@ -211,9 +205,6 @@ CASES = (
         "1 1 0 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 0 0 1 1 0 0 0 0 0 2 2 blocked",
     ),
     (
-        # Abstaining on a hedge is now the correct output, so the note is an
-        # exact match rather than a blocked one, and with no draft anywhere the
-        # conditional wrong-note rate is undefined rather than zero.
         "abstaining on a hedged item is an exact note and an undefined rate",
         notes({TEA: HEDGED}, "single"),
         drafts(),
@@ -230,8 +221,6 @@ CASES = (
         "1 1 1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 1 0 1 0 0 0 0 0 2 1 blocked",
     ),
     (
-        # The issue's requirement on the scoring side: the hedge costs the soup
-        # and nothing else. Recall keeps its denominator and finds the drink.
         "a hedge beside a definite item costs only the hedge",
         notes({TEA: True, RICE: HEDGED}),
         drafts(TEA, RICE),
@@ -360,30 +349,17 @@ class EvaluationTest(unittest.TestCase):
                 self.assertEqual(partition, plain["wrong_items"])
 
     def test_review_queue_and_dropped_outputs(self) -> None:
-        # One entry per error, ordered by offsets inside the note.
-        self.assertEqual(
-            evaluate(OVERLAPS, drafts(INSIDE), 0).queue,
-            (Finding("a", "missed_mentions", TEA), Finding("a", "unresolved_overlaps", INSIDE)),
-        )
-        # A discarded malformed output is unexplained, so the run cannot pass.
-        self.assertEqual(evaluate(RAMBLE, REPEATED, 0.7, dropped=1).metrics["gate"], "blocked")
-        # The range alone is the mention's identity, so a draft at a hedged
-        # mention's own boundaries is a hedged item whatever kind it carries,
-        # rather than a wrong kind, and it is queued once under that one reason.
-        self.assertEqual(
-            evaluate(notes({TEA: HEDGED}), drafts(OTHER_KIND), 0).queue,
-            (Finding("a", "uncertain_items", OTHER_KIND),),
-        )
-        # An unknown subject is queued under its own open question, with no draft.
-        self.assertEqual(
-            evaluate(notes({TEA: UNKNOWN}), drafts(), 0).queue,
-            (Finding("a", "unknown_subject", TEA),),
-        )
-        # Queued once under the lowest kind, not per competing kind nor as an omission.
         clash = hits(Prediction(Span("food", 0, 3), True, 1), Prediction(TEA, False, 1))
-        self.assertEqual(
-            evaluate(PRESENT, clash, 0).queue, (Finding("a", "contradicted_mentions", TEA),)
-        )
+        for gold, predicted, errors in (
+            (OVERLAPS, drafts(INSIDE), [("missed_mentions", TEA), ("unresolved_overlaps", INSIDE)]),
+            (notes({TEA: HEDGED}), drafts(OTHER_KIND), [("uncertain_items", OTHER_KIND)]),
+            (notes({TEA: UNKNOWN}), drafts(), [("unknown_subject", TEA)]),
+            (PRESENT, clash, [("contradicted_mentions", TEA)]),
+        ):
+            with self.subTest(reason=errors[0][0]):
+                expected = tuple(Finding("a", r, s, gold["a"].revision) for r, s in errors)
+                self.assertEqual(evaluate(gold, predicted, 0).queue, expected)
+        self.assertEqual(evaluate(RAMBLE, REPEATED, 0.7, dropped=1).metrics["gate"], "blocked")
 
     def test_stages_account_for_what_each_one_prevented_and_cost(self) -> None:
         # Defects this catches: counting an accurate absence as a wrong item the
@@ -427,7 +403,8 @@ class EvaluationTest(unittest.TestCase):
         policy = read_notes((ROOT / "examples/policy.jsonl").read_bytes())
         for key in ("uncertain", "supplement"):
             actual, checked = DECISIONS[0][key], policy[key]
-            self.assertEqual((actual.text, actual.mentions), (checked.text, checked.mentions))
+            self.assertEqual(actual.text, checked.text)
+            self.assertEqual(tagger_targets(actual), tagger_targets(checked))
         rules_run = evaluate(*DECISIONS, 0.70, stage="raw")
         self.assertEqual((rules_run.metrics["found"], rules_run.metrics["items"]), (10, 10))
         self.assertEqual(flow(rules_run)["context"], (20, 16, 4, 4, 0))
@@ -516,83 +493,97 @@ class EvaluationTest(unittest.TestCase):
     def test_a_reviewed_verdict_reaches_the_count_without_touching_the_gold(self) -> None:
         notes, predictions = DECISIONS
         before = {key: dict(note.events) for key, note in notes.items()}
-        overlap = {("negated", INSIDE.range): "false_events"}
-        ordinary = dict.fromkeys(
-            (("usual", (37, 42)), ("supplement", (27, 37))), "reviewed_mistakes"
-        )
-        # Preserve each draft and its reason even when one note repeats a reason.
+
+        def entry_for(key: str, reason: str, span: Span) -> Finding:
+            return Finding(key, reason, span, notes[key].revision)
+
+        denied = notes["negated"]
+        reordered = replace(denied, events=dict(reversed(denied.events.items())))
+        hedged = replace(denied, events=denied.events | {PAIN: HEDGED})
+        partial = Finding("negated", "unresolved_overlaps", INSIDE, reordered.revision)
+        overlap = {partial: "false_events"}
+        usual = entry_for("usual", "unresolved_unlabeled", Span("medication", 37, 42))
+        supplement = entry_for("supplement", "unresolved_unlabeled", Span("medication", 27, 37))
+        ordinary = dict.fromkeys((usual, supplement), "reviewed_mistakes")
+        hedge = entry_for("forgotten", "uncertain_items", Span("food", 26, 30))
+        planted = entry_for("planted", "wrong_subjects", Span("drink", 40, 43))
+        denial = entry_for("worry", "false_events", Span("symptom", 17, 22))
         errors = [
-            ("forgotten", Span("food", 26, 30), "uncertain_items"),
-            ("forgotten", Span("drink", 38, 42), "uncertain_items"),
-            ("forgotten", Span("medication", 51, 61), "uncertain_items"),
-            ("others", Span("food", 8, 12), "wrong_subjects"),
-            ("planted", Span("drink", 40, 43), "wrong_subjects"),
-            ("skipped", Span("food", 8, 14), "false_events"),
-            ("worry", Span("symptom", 17, 22), "false_events"),
-            ("negated", INSIDE, "unresolved_overlaps"),
-            ("usual", Span("medication", 37, 42), "unresolved_unlabeled"),
-            ("supplement", Span("medication", 27, 37), "unresolved_unlabeled"),
+            hedge,
+            entry_for("forgotten", "uncertain_items", Span("drink", 38, 42)),
+            entry_for("forgotten", "uncertain_items", Span("medication", 51, 61)),
+            entry_for("others", "wrong_subjects", Span("food", 8, 12)),
+            planted,
+            entry_for("skipped", "false_events", Span("food", 8, 14)),
+            denial,
+            partial,
+            *ordinary,
         ]
         for verdicts in ({}, overlap, overlap | ordinary):
             with self.subTest(reviewed=len(verdicts)):
-                expected = [
-                    Finding(key, verdicts.get((key, span.range), reason), span)
-                    for key, span, reason in errors
-                ]
+                expected = [replace(f, reason=verdicts.get(f, f.reason)) for f in errors]
                 run = evaluate(notes, predictions, 0.70, resolutions=verdicts)
                 self.assertCountEqual(run.queue, expected)
                 self.assertEqual({key: n.events for key, n in notes.items()}, before)
+                metrics = run.metrics
                 for reason in REASONS:
-                    self.assertEqual(run.metrics[reason], sum(f.reason == reason for f in expected))
-                for metric, value in (
-                    ("items", 10),
-                    ("found", 10),
-                    ("recall", 1.0),
-                    ("wrong_notes", 8),
-                    ("wrong_items", 10),
-                    ("review_queue", 10),
-                    ("confirmed_false_events", 5 if verdicts else 4),
-                    ("unresolved", 3 - len(verdicts)),
-                    ("gate", "pending_ruling" if len(verdicts) == 3 else "blocked"),
-                ):
-                    self.assertEqual(run.metrics[metric], value, metric)
-        # Only unresolved drafts can receive a verdict.
-        for label, verdict in (
-            ("wrong kind", {("negated", (14, 18)): "wrong_kinds"}),
-            ("wrong subject", {("planted", (40, 43)): "reviewed_mistakes"}),
-            ("denial", {("worry", (17, 22)): "reviewed_mistakes"}),
-            ("hedge", {("forgotten", (26, 30)): "false_events"}),
-            ("no such draft", {("negated", (99, 100)): "false_events"}),
-            ("no such note", {("absent", (14, 18)): "false_events"}),
+                    self.assertEqual(metrics[reason], sum(f.reason == reason for f in expected))
+                self.assertEqual(metrics["items"], 10)
+                self.assertEqual(metrics["found"], 10)
+                self.assertEqual(metrics["recall"], 1.0)
+                self.assertEqual(metrics["wrong_notes"], 8)
+                self.assertEqual(metrics["wrong_items"], 10)
+                self.assertEqual(metrics["review_queue"], 10)
+                self.assertEqual(metrics["confirmed_false_events"], 5 if verdicts else 4)
+                self.assertEqual(metrics["unresolved"], 3 - len(verdicts))
+                gate = "pending_ruling" if len(verdicts) == 3 else "blocked"
+                self.assertEqual(metrics["gate"], gate)
+        old = notes["usual"]
+        skipped = replace(old, text=old.text.replace("my usual", "I missed"))
+        for changed in (skipped, replace(old, events={}), replace(old, category="ramble")):
+            with self.assertRaises(RecordError):
+                evaluate(notes | {"usual": changed}, predictions, 0.70, resolutions=ordinary)
+
+        for finding, verdict in (
+            (partial, "wrong_kinds"),
+            (replace(partial, revision=hedged.revision), "uncertain_items"),
+            (replace(partial, span=Span("drink", *INSIDE.range)), "false_events"),
+            (replace(partial, reason="unresolved_unlabeled"), "false_events"),
+            (replace(partial, span=AROUND), "false_events"),
+            (replace(partial, note="absent"), "false_events"),
+            (planted, "reviewed_mistakes"),
+            (denial, "reviewed_mistakes"),
+            (hedge, "false_events"),
         ):
-            with self.subTest(refused=label), self.assertRaises(RecordError):
-                evaluate(notes, predictions, 0.70, resolutions=verdict)
+            with self.subTest(refused=finding), self.assertRaises(RecordError):
+                evaluate(notes, predictions, 0.70, resolutions={finding: verdict})
 
         # Before conflict filtering, a ruling must identify exactly one draft.
         gold = {"a": Note("empty", "Output tea. Maybe green tea.", {Span("drink", 18, 27): HEDGED})}
 
-        def replay(reason: str, span: Span, *extra: Span) -> Scores:
+        def replay(finding: Finding, verdict: str, *extra: Span) -> Scores:
             return evaluate(
                 gold,
-                drafts(span, *extra),
+                drafts(finding.span, *extra),
                 0.5,
                 stage="raw",
                 cutoff="confidence",
-                resolutions={("a", span.range): reason},
+                resolutions={finding: verdict},
             )
 
-        tea = Span("drink", 7, 10)
-        for reason, span, confirmed in (
-            ("wrong_subjects", tea, 1),
-            ("uncertain_items", Span("drink", 24, 27), 0),
+        instruction = Finding("a", "unresolved_unlabeled", Span("drink", 7, 10), gold["a"].revision)
+        uncertain = Finding("a", "unresolved_overlaps", Span("drink", 24, 27), gold["a"].revision)
+        for entry, reason, confirmed in (
+            (instruction, "wrong_subjects", 1),
+            (uncertain, "uncertain_items", 0),
         ):
             with self.subTest(reason=reason):
-                run = replay(reason, span)
-                self.assertEqual(run.queue, (Finding("a", reason, span),))
+                run = replay(entry, reason)
+                self.assertEqual(run.queue, (replace(entry, reason=reason),))
                 self.assertEqual(run.metrics[reason], 1)
                 self.assertEqual(run.metrics["confirmed_false_events"], confirmed)
         with self.assertRaises(RecordError):
-            replay("wrong_subjects", tea, Span("food", *tea.range))
+            replay(instruction, "wrong_subjects", Span("food", *instruction.span.range))
 
     def test_invalid_threshold(self) -> None:
         for threshold in (-0.1, 1.01, float("nan")):

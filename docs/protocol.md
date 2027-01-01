@@ -113,49 +113,26 @@ and counted. Investigate any drops before relying on a report.
    `reviewed_mistakes`. Reject overlapping gold before scoring. Those seven
    reasons are the partition, and they sum to `wrong_items`.
 
-   `confirmed_false_events` sums `false_events` and `wrong_subjects`.
-   [Issue 17](https://github.com/Rhovian/sym-model/issues/17) sets the
-   selection limit at zero. `uncertain_items` is
-   deliberately outside it: *Can't remember if I took cetirizine* is a different
-   claim from *I did not take cetirizine*, so a draft there is a wrong item and
-   reaches the wrong-note rate, but establishes no false event on its own.
-   `wrong_kinds` is outside it too, because the event did reach the writer. An
-   unresolved reason is outside it because it is not settled at all.
+   `confirmed_false_events` sums only `false_events` and `wrong_subjects`,
+   including [reviewed outcomes](annotation.md#adjudicating-an-unresolved-draft).
+   [Issue 17](https://github.com/Rhovian/sym-model/issues/17) allows zero.
+   Key each private verdict in `resolutions` by the unresolved `Finding`
+   from the original run. Its in-memory revision digest binds the verdict
+   to the exact text, category and gold claims regardless of span order.
+   A change requires fresh review. The `--review` export omits this digest.
+   Keep verdicts outside the checkout. Each reclassifies one wrong item.
+   [Writer uncertainty](annotation.md#uncertainty) alone never confirms a
+   false event. Abstaining there can still yield an exact note.
 
-   A reviewer settles one by ruling on the **prediction**. `evaluate` takes
-   `resolutions`, a verdict per note and predicted range, and applies each only
-   to a draft it classified as unresolved; a verdict naming anything else, or
-   naming no unresolved draft, is refused. Keep the gold fixed.
-   Each verdict reclassifies one wrong item and updates its queue entry.
-   Only `false_events` and `wrong_subjects` verdicts contribute to
-   `confirmed_false_events`. See
-   [adjudication](annotation.md#adjudicating-an-unresolved-draft). Keep a
-   resolutions file outside the checkout: it names notes and offsets.
+   An unknown subject adds one `unresolved_annotations` per mention and a
+   private `unknown_subject` entry. It supplies neither a recall target nor
+   a negative and prevents an exact note. A draft at that range adds one
+   `unresolved_mentions`. Exclude it from `wrong_items`, `wrong_notes`,
+   `drafts_on_empty_notes` and each stage's wrong-draft count.
 
-   A mention whose claim the policy has not settled — a subject the annotator
-   could not identify — is counted per mention under `unresolved_annotations`
-   and queued under `unknown_subject`. It is **not** a recall target and **not**
-   a negative. A draft at its boundaries counts toward `unresolved_mentions` and
-   stays out of `wrong_items`, `wrong_notes`, `drafts_on_empty_notes` and every
-   stage's wrong-draft count, and a note holding one is not an exact match. The
-   pending decision stays pending, and blocking the gate is a conservative
-   computation rather than a ruling. A writer's hedge is **not** one of these
-   under [policy 2.0.0](annotation.md#uncertainty): it is decided, so a draft on
-   it is an ordinary wrong item and a note holding one with no draft can still
-   be an exact match.
-
-   `unresolved_mentions`, `unresolved_annotations` and `contradicted_mentions`
-   are therefore **outside** the wrong-item partition and are reported beside it
-   rather than within it. All three still count toward `unresolved` and so
-   toward a blocked gate, but for different reasons: the first two because the
-   annotation decision behind them is open, the third because the owner ruled
-   that a contradicted mention blocks selection. A draft on an unsettled
-   mention is pending rather than wrong, so adding it to a reason total would
-   contradict the sum above. A
-   withheld mention produced no draft at all, so it can be no wrong item; where
-   it sits on an expected mention it still reduces recall, and `missed_items`
-   counts it, but the queue names it once under the conflict that withheld it
-   rather than twice.
+   Both pending counts and `contradicted_mentions` contribute to `unresolved`
+   outside the wrong-item partition. Withholding a conflicting prediction
+   on a recall target still increments `missed_items`.
 6. Queue every error once for private review: wrong items by reason, missed
    mentions, suppressed expected mentions, and contradicted mentions, each under
    that reason rather than twice. A contradicted mention is queued once under

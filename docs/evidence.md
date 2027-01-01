@@ -110,33 +110,48 @@ Python 3.14.11. The December measurements below used earlier inputs.
 
 #### Independent calibration before adjudication
 
-Two fresh GPT-6.3 Astra sessions at medium effort each received a separate
-copy of only the guide and blank batch. Each checked the 27 rows, original
-fields and order, offsets and disjointness. The following SHA-256 digests
-identify the inputs and the two submissions in comparison order.
+Each round used two fresh GPT-6.3 Astra sessions at medium effort. Each
+session received only its own copy of the guide and the blank batch and
+validated all 27 rows. We checked fields and order against the batch and
+verified offsets and disjointness. The unchanged batch SHA-256 was
+`b043e930f224b5a09349051ba026e0bf5c44394aa80ae3003f2291ad362c026f`.
 
-| Input | SHA-256 |
-| --- | --- |
-| Guide | `2dd2cee6d79d450d74914ca894c382d9cdc6bf48196ace74252977b2cc258eed` |
-| Blank batch | `b043e930f224b5a09349051ba026e0bf5c44394aa80ae3003f2291ad362c026f` |
-| First pass | `069d87fa7e8ca93464f5caaf8513e2a203727a5b941d524c64f6a47a061d4c88` |
-| Second pass | `3d905f78682098c0ea9e5a691644a5b52e01e9b5826d5d24fe80db1355b19ebe` |
+`uv run --locked python -m sym_model.calibration PASS_A PASS_B` counted
+agreement before adjudication. The table uses guide SHA-256 prefixes.
 
-`uv run --locked python -m sym_model.calibration PASS_A PASS_B` gave
-these counts before any resolution.
+| Guide | Agreed | Kind | Occurrence | Boundary | Only first | Only second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `2dd2cee6` | 45 | 0 | 0 | 0 | 1 | 0 |
+| `9eb3a5d4` | 45 | 0 | 0 | 0 | 0 | 0 |
+| `50dd00f1` | 45 | 0 | 0 | 0 | 0 | 0 |
 
-| Notes | Agreed | Kind | Occurrence | Boundary | Only first | Only second |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 27 | 45 | 0 | 0 | 0 | 1 | 0 |
+| Round | Input | SHA-256 |
+| --- | --- | --- |
+| Original | Guide | `2dd2cee6d79d450d74914ca894c382d9cdc6bf48196ace74252977b2cc258eed` |
+| Original | First pass | `069d87fa7e8ca93464f5caaf8513e2a203727a5b941d524c64f6a47a061d4c88` |
+| Original | Second pass | `3d905f78682098c0ea9e5a691644a5b52e01e9b5826d5d24fe80db1355b19ebe` |
+| API update | Guide | `9eb3a5d454570fea25b498a0c1079cd07b47def36cd7e12b7ae0bb3fb53f704f` |
+| Trim | Guide | `50dd00f1aefcbf51e2c323c7be1f06843cccf7e942cbbab392bb2880386fbb04` |
+| API update and trim | All four passes | `3d905f78682098c0ea9e5a691644a5b52e01e9b5826d5d24fe80db1355b19ebe` |
 
-Adjudication resolved all differences under the existing guide. The two
-original passes remain separate and unchanged.
+Adjudication resolved the first round under its existing guide. The API
+update and the shorter guide on top of tree `c051e9c` kept the same rules.
+Neither round required adjudication. The original passes remain separate
+and unchanged. Each pass matched all 11 expected items across six examples
+covering symptom boundaries, specific supplements and generic exclusions.
 
-A separate check compared each pass with the expected spans on six examples.
-Both matched all 11 intended items, including the symptom sites and specific
-supplement types, with no severity words or generic doses added. Two sessions
-of one model can share errors. The batch follows guide examples closely and
-cannot establish human agreement, generalization or independence for a freeze.
+Sessions of one model can share errors. Examples close to the guide cannot
+establish human agreement, generalization or independence for a freeze.
+
+#### Calibration after the API update
+
+The second round accompanied a comparison with `bf26f4d`. Both
+projections matched the earlier implementation on the 27 invented
+notes in `policy.jsonl` and `events.jsonl`. On the decisions fixture,
+metrics, stage counts and queue entries matched at all three review stages
+and in six raw runs (full pipeline and five cutoffs). A separate check found
+that changing the predicted kind or unresolved reason at fixed offsets
+previously reused a verdict. Both changes now invalidate the ruling.
 
 #### Drafts and projections
 
