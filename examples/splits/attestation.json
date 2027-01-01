@@ -1,7 +1,7 @@
 {
   "attestation_version": 2,
   "check": "cross_split_duplicates",
-  "created_at": "2026-12-24T18:05:29.199830+00:00",
+  "created_at": "2027-01-01T18:26:37.438222+00:00",
   "source_revision": null,
   "normalization": "nfkc-casefold-word-runs",
   "shingle_words": 5,
@@ -11,7 +11,7 @@
     {
       "name": "train",
       "notes": 10,
-      "sha256": "979d15465054806196441a01fbb598b6158cff6f11e899cb891ee750f2b8a436"
+      "sha256": "796f29ea2296a0c8290b00289172597aafadb5459d43721f2ccf1856a1b45f6c"
     },
     {
       "name": "dev",

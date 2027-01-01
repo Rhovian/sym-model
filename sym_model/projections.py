@@ -1,8 +1,9 @@
-"""Project gold mentions onto both candidate families under annotation guide v1.
+"""Project gold mentions onto both candidate families under annotation guide v2.
 
 Both vocabularies are fixed by the candidates, not by the policy, so a claim
 either fits one or is reported as lost. Neither projection edits a claim to make
-it fit.
+it fit, and a claim neither can carry costs that mention rather than the note it
+sits in. See [the policy](../docs/annotation.md#what-a-projection-cannot-express).
 """
 
 from collections.abc import Sequence
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 
 from .records import Claim, Note, RecordError, Span, disjoint
 
-POLICY_VERSION = "1.1.0"
+POLICY_VERSION = "2.0.0"
 ORDERED_KINDS: tuple[str, ...] = ("symptom", "food", "drink", "medication")
 OUTSIDE = "O"
 TAGGER_LABELS: tuple[str, ...] = (
@@ -25,6 +26,15 @@ TAGGER_LABELS: tuple[str, ...] = (
 
 
 FAMILIES = ("tagger", "span")
+
+
+class PendingDraft(RecordError):
+    """No approved policy says what a family should learn at this claim.
+
+    Distinct from the error unrepresentable gold raises, so a caller can tell an
+    unruled claim from gold it could not read without matching on a message. An
+    adapter catching both alike reports invalid gold as a policy loss.
+    """
 
 
 @dataclass(frozen=True)
@@ -43,7 +53,8 @@ class SpanFamily:
 def unexpressible(note: Note, family: str) -> tuple[tuple[int, int], ...]:
     """Mention ranges a family's vocabulary cannot carry at all, in offset order.
 
-    A tagger has no label for an occurrence the note leaves unavailable. The span
+    A tagger has no label for an occurrence the note leaves unavailable, so a
+    hedge and an item that was not the writer's are both lost to it. The span
     family keeps positives only, so every other claim is dropped. Either way the
     loss is reported from the gold, which still holds the claim, rather than
     taken by overwriting it. Collapsing the reason behind an absence is lossy
@@ -69,11 +80,21 @@ def tagger_labels(note: Note) -> list[str]:
 
     Disjoint gold keeps this total, and a hand-built Note that overlaps is
     refused here exactly as the reader refuses it, rather than one mention
-    overwriting another's labels. A claim the 17 labels cannot express is
-    refused too, rather than labeled `absent` for a writer who never said so.
+    overwriting another's labels.
+
+    A claim the 17 labels cannot express is never labeled `absent` for a writer
+    who never said so. It costs its own mention instead: `note.mentions` omits
+    it, so those positions keep the outside label — no mention here, rather than
+    one denied — and `unexpressible` reports the range. A note mixing a hedge
+    with a definite item still trains this family on the definite item.
+
+    A **pending** draft decision is the one case that refuses the whole note:
+    nothing says what to learn at an unknown subject, and labeling it outside
+    would take that decision here.
     """
-    if unexpressible(note, "tagger"):
-        raise RecordError("the tagger labels cannot express an unavailable occurrence")
+    disjoint(note.events)  # refuses overlapping gold, as the reader does
+    if any(not claim.settled for claim in note.events.values()):
+        raise PendingDraft("the tagger labels cannot express a pending draft decision")
     labels = [OUTSIDE] * len(note.text)
     for span, had in note.mentions.items():
         state = "present" if had else "absent"

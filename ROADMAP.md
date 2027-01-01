@@ -5,7 +5,10 @@ related issues by the result they need to demonstrate. No candidate has been
 selected.
 
 The [annotation policy](docs/annotation.md) defines the labels this work
-assumes and how they project onto both model families. The
+assumes and how they project onto both model families. Policy 2.0.0 decides
+uncertainty, symptom boundaries, named meals, generic references and supplement
+specificity. It separates a confirmed false event from an ordinary mistake for
+[selection](https://github.com/Rhovian/sym-model/issues/17). The
 [experiment matrix](docs/experiments.md) fixes the comparison before any
 candidate has a score, and [the protocol](docs/protocol.md#run-lineage) records
 the lineage behind each run.
@@ -23,7 +26,7 @@ Add evidence for other run types as those experiments come online.
 
 | Result | Issues | Evidence |
 | --- | --- | --- |
-| Calibrated labels and corpus plan | [15](https://github.com/Rhovian/sym-model/issues/15), [18](https://github.com/Rhovian/sym-model/issues/18) | Independent agreement, sources, rights and split design |
+| Calibrated labels and corpus plan | [15](https://github.com/Rhovian/sym-model/issues/15), [46](https://github.com/Rhovian/sym-model/issues/46), [18](https://github.com/Rhovian/sym-model/issues/18) | Independent agreement, sources, rights and split design, and the counts selection reads |
 | Reproducible split freeze | [36](https://github.com/Rhovian/sym-model/issues/36), [1](https://github.com/Rhovian/sym-model/issues/1), [2](https://github.com/Rhovian/sym-model/issues/2) | Note identity and relationship coverage checked from duplicate audit through review and freeze |
 | Offline adapters | [3](https://github.com/Rhovian/sym-model/issues/3), [22](https://github.com/Rhovian/sym-model/issues/22) | Tokenizer parity, original offsets, window boundaries, decoded output and the native-against-graph comparison on generated weights |
 | Selection criteria | [17](https://github.com/Rhovian/sym-model/issues/17) | Owner-approved targets and no-go rule before tuning |

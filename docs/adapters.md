@@ -209,52 +209,62 @@ Each mention lands in exactly one bucket, so the reasons partition the total:
 | Reason | What it means |
 | --- | --- |
 | **Representable** | Some run of this tokenizer's tokens decodes back to exactly that range, or both edges sit on this splitter's words and it fits the grid |
-| **Policy** | The projection drops the claim before any boundary question: an unavailable occurrence for a tagger, anything but a drafted mention for the span family |
+| **Policy** | The projection drops the claim before any boundary question: an unavailable occurrence for a tagger, anything but a drafted mention for the span family. The mention is lost, not the note it sits in |
 | **Boundary** | No token run names the range, or neither edge sits on a word the splitter yields |
 | **Width** | Wider than the span grid, unreachable at any threshold |
 
 ### Measured at the pinned revisions
 
-`policy.jsonl` holds 14 accepted mentions over 8 notes, all with a known
-occurrence. `events.jsonl` holds 8 over 4 notes and deliberately includes a
-writer's hedge and another person's item.
+`policy.jsonl` holds 21 mentions over 11 notes, all with known occurrence.
+The 2027-01-01 fixtures keep `headache` [13,21) and the site in `chest pain`
+[21,31). Both families retain the four specific supplement types. Generic
+references and severity words lie outside the labels and add no policy loss.
+`events.jsonl` holds 23 mentions over 16 notes and covers the contrasts
+[the policy](annotation.md) decides, including hedged consumption, a hedge
+beside a definite item, another person's item and a planted instruction recorded
+as nobody's.
 
 | Candidate | Set | Mentions | Representable | Policy | Boundary | Width | Notes refused |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| answerdotai/ModernBERT-base | policy | 14 | **14** | 0 | 0 | — | 0 |
-| jhu-clsp/ettin-encoder-150m | policy | 14 | **14** | 0 | 0 | — | 0 |
-| microsoft/deberta-v3-base | policy | 14 | **14** | 0 | 0 | — | 0 |
-| fastino/gliner2-base-v1 | policy | 14 | 9 | 5 | 0 | 0 | 0 |
-| fastino/gliner2-multi-v1 | policy | 14 | 9 | 5 | 0 | 0 | 0 |
-| answerdotai/ModernBERT-base | events | 8 | 5 | 3 | 0 | — | 2 |
-| jhu-clsp/ettin-encoder-150m | events | 8 | 5 | 3 | 0 | — | 2 |
-| microsoft/deberta-v3-base | events | 8 | 5 | 3 | 0 | — | 2 |
-| fastino/gliner2-base-v1 | events | 8 | 3 | 5 | 0 | 0 | 0 |
-| fastino/gliner2-multi-v1 | events | 8 | 3 | 5 | 0 | 0 | 0 |
+| answerdotai/ModernBERT-base | policy | 21 | **21** | 0 | 0 | — | 0 |
+| jhu-clsp/ettin-encoder-150m | policy | 21 | **21** | 0 | 0 | — | 0 |
+| microsoft/deberta-v3-base | policy | 21 | **21** | 0 | 0 | — | 0 |
+| fastino/gliner2-base-v1 | policy | 21 | 17 | 4 | 0 | 0 | 0 |
+| fastino/gliner2-multi-v1 | policy | 21 | 17 | 4 | 0 | 0 | 0 |
+| answerdotai/ModernBERT-base | events | 23 | **15** | 8 | 0 | — | 0 |
+| jhu-clsp/ettin-encoder-150m | events | 23 | **15** | 8 | 0 | — | 0 |
+| microsoft/deberta-v3-base | events | 23 | **15** | 8 | 0 | — | 0 |
+| fastino/gliner2-base-v1 | events | 23 | 10 | 13 | 0 | 0 | 0 |
+| fastino/gliner2-multi-v1 | events | 23 | 10 | 13 | 0 | 0 | 0 |
 
 **No accepted annotation anywhere was lost to a token boundary, a word edge or
 the grid width.** Every loss on these fixtures is the policy loss the projections
-already report: the span family drops the five absent mentions of `policy.jsonl`
-and five of the eight claims in `events.jsonl`, and the taggers refuse two
-`events.jsonl` notes whole because one claim in each leaves the occurrence
-unavailable — which costs three mentions, not the one or two carrying the hedge.
-That whole-note refusal is preserved exactly as
-[the policy](annotation.md#what-a-projection-cannot-express) requires.
+already report: the span family keeps eligible positives only, and the taggers
+drop the eight `events.jsonl` claims that leave the occurrence unavailable — six
+hedges, one other subject and one nobody's.
 
-Every eligible tagger range also **decoded back to itself**: 14 of 14 on
-`policy.jsonl` and 5 of 5 on `events.jsonl`, for all three taggers, after
+**No note is refused by either family.** Under policy 1.1.0 the taggers refused
+two `events.jsonl` notes whole, costing three mentions rather than the one or two
+carrying the hedge. Policy 2.0.0 charges the mention instead, so a note mixing a
+hedge with a definite item still trains both families on the definite item, and
+this adapter asks `tagger_labels` rather than restating the rule. A pending draft
+decision is the one claim that still takes a note with it, and no fixture here
+holds one.
+
+Every eligible tagger range also **decoded back to itself**: 21 of 21 on
+`policy.jsonl` and 15 of 15 on `events.jsonl`, for all three taggers, after
 projecting gold onto the real token boundaries and reading it back through the
-same `decode_bio` and placement an adapter uses. Of the 14, 7 spanned more than
-one token on ModernBERT and Ettin and 4 on DeBERTa, so the round trip genuinely
+same `decode_bio` and placement an adapter uses. Of the 21, 9 spanned more than
+one token on ModernBERT and Ettin and 5 on DeBERTa, so the round trip genuinely
 carried mentions across subwords rather than naming each with a single token.
 `pair-plan` — one phrase at two ranges with opposite claims — came back as both
 ranges with their own flags.
 
-**Scope.** Zero boundary loss is a result about these 22 invented mentions, not
-a guarantee. The checked-in cases cover compounds, a dose reference, a
-multi-word symptom, spelling variants, a repeated opposite pair and a planted
-instruction, but no mention inside a hyphen-joined run and none wider than eight
-grid words — screening already recorded that both of those are lost, and the
+**Scope.** Zero boundary loss is a result about these 44 invented mentions, not
+a guarantee. The checked-in cases cover compounds, a multi-word symptom, a
+multi-word mental symptom, spelling variants, a repeated opposite pair and a
+planted instruction, but no mention inside a hyphen-joined run and none wider
+than eight grid words — screening already recorded that both of those are lost, and the
 grid-width case is measured separately above. A corpus will contain some.
 
 **Roster implications.** None are claimed and nothing is changed. The two

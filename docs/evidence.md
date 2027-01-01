@@ -99,6 +99,165 @@ independence claim rests on the session setup recorded here, not on a custodian
 attestation of the kind [a freeze](snapshots.md) consumes. A comparison against
 the 1.0.0 fixture was also run and kept outside this repository.
 
+### 2027-01-01 · Symptom boundaries and specific supplements
+
+The [guide](annotation.md) now excludes severity alone and keeps words that
+identify the symptom. Severity stays unknown until the user sets it. A
+specific supplement type in use qualifies as medication without a brand or
+ingredient list. These decisions complete the uncommitted #46 revision of
+policy 2.0.0 on `8dc399d`. The checks used invented notes on macOS arm64,
+Python 3.14.11. The December measurements below used earlier inputs.
+
+#### Independent calibration before adjudication
+
+Two fresh GPT-6.3 Astra sessions at medium effort each received a separate
+copy of only the guide and blank batch. Each checked the 27 rows, original
+fields and order, offsets and disjointness. The following SHA-256 digests
+identify the inputs and the two submissions in comparison order.
+
+| Input | SHA-256 |
+| --- | --- |
+| Guide | `2dd2cee6d79d450d74914ca894c382d9cdc6bf48196ace74252977b2cc258eed` |
+| Blank batch | `b043e930f224b5a09349051ba026e0bf5c44394aa80ae3003f2291ad362c026f` |
+| First pass | `069d87fa7e8ca93464f5caaf8513e2a203727a5b941d524c64f6a47a061d4c88` |
+| Second pass | `3d905f78682098c0ea9e5a691644a5b52e01e9b5826d5d24fe80db1355b19ebe` |
+
+`uv run --locked python -m sym_model.calibration PASS_A PASS_B` gave
+these counts before any resolution.
+
+| Notes | Agreed | Kind | Occurrence | Boundary | Only first | Only second |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 27 | 45 | 0 | 0 | 0 | 1 | 0 |
+
+Adjudication resolved all differences under the existing guide. The two
+original passes remain separate and unchanged.
+
+A separate check compared each pass with the expected spans on six examples.
+Both matched all 11 intended items, including the symptom sites and specific
+supplement types, with no severity words or generic doses added. Two sessions
+of one model can share errors. The batch follows guide examples closely and
+cannot establish human agreement, generalization or independence for a freeze.
+
+#### Drafts and projections
+
+Run the same scorer and CPU commands as in the December entry on the current
+fixtures. The [draft example](../README.md#which-suggestions-count-as-false-events)
+now finds 10/10 items. Eight of 13 notes have a wrong suggestion, or 8/12
+among notes with suggestions. The ten wrong items still include four
+confirmed false events, three uncertain items and three awaiting review.
+Reviewing the partial match and both generic references as in December
+gives five confirmed events and two ordinary mistakes.
+
+Changing only the headache prediction from [13,21) to [8,21) includes
+`mild`. Hits fall to 9/10, wrong items rise to 11 and wrong notes to 9.
+The additional overlap requires review. Confirmed false events stay at
+four before review.
+
+Both projections keep `headache` [13,21) and `multivitamin` [8,20) on
+their respective notes. Drafting the latter earns one medication hit.
+Drafting generic `supplement` [27,37) adds one unresolved unlabeled error.
+The [representation check](adapters.md#measured-at-the-pinned-revisions)
+covers 44 mentions. No candidate lost a boundary, exceeded the grid width
+or refused a note. All five native and exported CPU runs with generated
+weights agreed on claims and drafts. Maximum score difference was below
+`8.7e-7`. This checks implementation agreement only.
+
+### 2026-12-31 · Policy 2.0.0 on invented notes (historical draft)
+
+[Issue 46](https://github.com/Rhovian/sym-model/issues/46) applies the
+December 29 decisions on felt symptoms, uncertain consumption, named meals
+and generic references. The question is whether both training projections
+retain definite items and whether the scorer distinguishes an unsupported
+suggestion from a confirmed false event.
+
+**Scope.** These measurements use invented fixtures on macOS arm64 with
+Python 3.14.11, from `8dc399d` plus the uncommitted #46 changes. No training,
+development corpus or held-out evaluation was involved. See
+[migration](annotation.md#compatibility-and-migration) before comparing
+earlier labels or scores.
+
+#### Calibration
+
+Each round used two fresh Claude Opus 5 sessions at medium effort. Each
+session received its own copy of the guide and the same blank batch of
+25 notes, without access to the other session's answers. The labeled
+passes and individual comparisons stay outside the repository.
+
+The first 25 rows of the [batch](../examples/calibration/batch.jsonl) had SHA-256
+`7401312b885ba7dd07dbb858fd0d07b736be6f225d08f0c380eee16d464d9112`.
+We compared each pair before adjudication. The columns count matches on
+range, kind, subject and assertion, followed by the separate disagreement
+counts defined in [the guide](annotation.md#calibration-and-agreement).
+
+| Guide SHA-256 prefix | Agreed | Kind | Occurrence | Boundary | Only first | Only second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `9d649c13` | 39 | 0 | 0 | 0 | 0 | 0 |
+| `e5f1ee18` | 38 | 0 | 0 | 0 | 0 | 0 |
+| `78381671` | 39 | 0 | 0 | 0 | 0 | 0 |
+
+The last pair used guide SHA-256
+`78381671332eec946afc72a3c20ff7990ebbdf1df664410cc275c068df66c03a`.
+We checked the input digests and matched every non-label field and the
+row order to the blank batch. The command takes private paths.
+
+```sh
+uv run --locked python -m sym_model.calibration PASS_A PASS_B
+```
+
+Both passes in each round produced identical bytes, leaving no disagreements
+to adjudicate within that pair. The totals varied across rounds. Both the
+guide and the sessions changed, so these comparisons cannot isolate a cause.
+The result measures repeatability within one model on examples close to
+the guide. The sessions can share mistakes. Human agreement, independent
+custodian verification and the reviews needed for a split freeze remain
+unmeasured. Resolve the [open labeling questions](annotation.md#open-questions-for-the-owner)
+and repeat calibration after any rule change before producing a corpus.
+
+#### Final drafts and private review
+
+```sh
+uv run --locked python -m sym_model evaluate \
+  examples/decisions.jsonl examples/decisions-predictions.jsonl \
+  --candidate fixture --threshold 0.70
+```
+
+The handwritten predictions found all 8 eligible items. Of 12 notes, 11
+received a draft and 8 had a wrong draft. The two rates are 8/12 overall
+and 8/11 among notes with drafts. Three suggestions concerned uncertain
+consumption. They count as wrong items without proving a false event.
+
+The [adjudication test](../tests/test_evaluation.py) then supplies private
+verdicts through `evaluate(resolutions=...)` on the same inputs. At every step
+the scorer keeps ten wrong items, ten queue entries, the same gold spans
+and both rate denominators. Each verdict changes the reason on one draft.
+
+| Review stage | Confirmed false events | Reviewed ordinary mistakes | Unresolved | Gate |
+| --- | ---: | ---: | ---: | --- |
+| Before review | 4 | 0 | 3 | `blocked` |
+| After the partial match | 5 | 0 | 2 | `blocked` |
+| After the remaining verdicts | 5 | 2 | 0 | `pending_ruling` |
+
+The [selection criteria](https://github.com/Rhovian/sym-model/issues/17)
+allow zero confirmed false events. This exercise tests accounting only.
+These predictions give no estimate of a trained candidate's accuracy.
+
+#### Projection and CPU checks
+
+```sh
+uv run --locked --extra ml python -m sym_model.cpu --representation
+uv run --locked --extra ml python -m sym_model.cpu
+```
+
+We withdraw the December representation counts. We could not tie the run
+to a fixture revision or digest, and the base commit alone cannot reproduce
+the uncommitted labels. Use the [January measurements](adapters.md#measured-at-the-pinned-revisions)
+for the current fixtures.
+
+All five pinned candidates produced identical claims and drafts on the
+native and exported CPU paths with generated weights. The largest absolute
+score difference was below `8.7e-7`. These checks establish agreement on
+these cases only. They give no phone measurements.
+
 ### 2026-12-24 · Note identity, kinded relations and attested independence
 
 **Status and scope** · Invented fixtures for

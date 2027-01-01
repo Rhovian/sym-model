@@ -99,17 +99,28 @@ class NotesTest(unittest.TestCase):
         rich = {"kind": "food", "start": 10, "end": 14, "assertion": "uncertain"}
         hedged = read_notes(note("Maybe ate rice.", rich))["n"].events[Span("food", 10, 14)]
         # A row carrying a claim need not repeat the flag, and nothing is guessed.
-        self.assertEqual((hedged.subject, hedged.occurred, hedged.drafted), ("writer", None, None))
+        # The hedge decides the draft without deciding the occurrence: no
+        # suggestion, but `occurred` stays unavailable rather than becoming a denial.
+        self.assertEqual((hedged.subject, hedged.occurred, hedged.drafted), ("writer", None, False))
         # A v1 negative records no reason, and the reader does not invent one.
         self.assertEqual(
             read_notes(note("Tea", TEA | {"had": False}))["n"].events[TEA_SPAN], ABSENT
         )
-        # Someone else's hedge is still decisive: it was not the writer's either way.
-        other = Claim("other", "uncertain")
-        self.assertEqual((other.occurred, other.drafted, other.settled), (None, False, True))
+        # An item that was not the writer's is decisive either way, whoever it
+        # belonged to and whatever the assertion says about them.
+        for claim in (Claim("other", "uncertain"), Claim("nobody"), Claim("nobody", "skipped")):
+            with self.subTest(subject=claim.subject, assertion=claim.assertion):
+                self.assertEqual(
+                    (claim.occurred, claim.drafted, claim.settled), (None, False, True)
+                )
         # An unknown subject settles nothing, so its draft decision stays pending.
         unknown = Claim("unknown")
         self.assertEqual((unknown.occurred, unknown.drafted, unknown.settled), (None, None, False))
+        # A flag can stand in for neither, so neither can be read back as one.
+        for contradiction in ({"had": True, "assertion": "uncertain"}, {"had": False}):
+            row = {"kind": "food", "start": 10, "end": 14, **contradiction, "subject": "nobody"}
+            with self.subTest(row=sorted(contradiction)), self.assertRaises(RecordError):
+                read_notes(note("Maybe ate rice.", row))
 
     def test_invalid_predictions_are_dropped(self) -> None:
         valid = TEA | {"score": 0.8}

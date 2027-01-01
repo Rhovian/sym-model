@@ -60,6 +60,45 @@ The [scorer](docs/protocol.md#metrics) flags ambiguous errors for review.
 It can't declare a model ready. Use `--review PATH` outside the checkout
 for private per-note errors. Publish aggregate counts only.
 
+## Which suggestions count as false events?
+
+Try thirteen invented notes with handwritten predictions. The scorer counts
+all wrong suggestions and flags cases for review. The
+[selection criteria](https://github.com/Rhovian/sym-model/issues/17) allow
+zero confirmed false events. The scorer itself cannot approve a build.
+
+```sh
+uv run --locked python -m sym_model evaluate \
+  examples/decisions.jsonl examples/decisions-predictions.jsonl \
+  --candidate fixture --threshold 0.70
+```
+
+| Suggestion on | Counted as | In `confirmed_false_events` |
+| --- | --- | --- |
+| A symptom felt but hedged (*felt a bit shaky, I think*) | A found item | — |
+| `headache` in `Maybe a mild headache` | A found item | — |
+| `multivitamin` beside `a supplement` | A found medication for the specific type | — |
+| A meal with nothing said about it (*had supper*) | A found item | — |
+| A symptom worried about for tomorrow | `false_events` | Yes |
+| A meal the writer skipped | `false_events` | Yes |
+| An item the writer cannot remember eating or taking | `uncertain_items` | No |
+| Another person's soup, or a planted instruction | `wrong_subjects` | Yes |
+| `my usual pills` or `a supplement`, naming no medicine | `unresolved_unlabeled` | Not until reviewed |
+
+The fixture finds all ten eligible items and makes ten wrong suggestions.
+Four are confirmed false events. Three concern uncertain consumption and
+count toward the wrong-note rate. Three need
+[adjudication](docs/annotation.md#adjudicating-an-unresolved-draft), so the
+report stays `blocked`.
+
+| Denominator | Notes | Wrong notes | Rate |
+| --- | ---: | ---: | ---: |
+| All notes | 13 | 8 | 0.62 |
+| Notes that got a suggestion | 12 | 8 | 0.67 |
+
+One note received no suggestion. If every note gets an empty result, the
+second rate is undefined.
+
 ## What a dictionary already does
 
 Before measuring a model, measure the rules a model has to beat. This runs a

@@ -48,6 +48,8 @@ wandb/
 !/examples/predictions.jsonl
 !/examples/policy.jsonl
 !/examples/events.jsonl
+!/examples/decisions.jsonl
+!/examples/decisions-predictions.jsonl
 !/examples/calibration/batch.jsonl
 !/examples/calibration/labels-15.jsonl
 !/examples/audit/train.jsonl
