@@ -19,9 +19,9 @@ from .projections import (
     ORDERED_KINDS,
     OUTSIDE,
     TAGGER_LABELS,
+    PendingDraft,
     span_targets,
-    tagger_labels,
-    unexpressible,
+    tagger_targets,
 )
 from .records import (
     KINDS,
@@ -345,30 +345,31 @@ def tagger_representation(notes: Mapping[str, Note], marks: Offsets) -> Represen
     for note in notes.values():
         notes_seen += 1
         mentions += len(note.events)
-        if unexpressible(note, "tagger"):
-            # The tagger rejects the whole note, so no mention in it survives.
+        try:
+            family = tagger_targets(note)
+        except PendingDraft:
             refused += 1
             policy += len(note.events)
             continue
+        policy += len(family.lost)
         found = marks(note.text)
         pane = Window(0, len(note.text), len(found), False)
-        labels = tagger_labels(note)
         read = decode_bio(
-            [TAGGER_LABELS.index(_token_label(labels, first, stop)) for first, stop in found],
+            [
+                TAGGER_LABELS.index(_token_label(family.labels, first, stop))
+                for first, stop in found
+            ],
             [1.0] * len(found),
             found,
         )
-        back = {
-            (hit.span.kind, hit.span.range, hit.had)
-            for hit in tagger_drafts(pane, note.text, read).hits
-        }
-        decoded += len(back & {(span.kind, span.range, had) for span, had in note.mentions.items()})
-        named = sum(recovers(pane, note.text, marks, span.range) for span in note.mentions)
+        back = {(hit.span, hit.had) for hit in tagger_drafts(pane, note.text, read).hits}
+        decoded += len(back & family.targets.items())
+        named = sum(recovers(pane, note.text, marks, span.range) for span in family.targets)
         representable += named
-        boundary += len(note.events) - named
+        boundary += len(family.targets) - named
         spanning += sum(
             sum(first < span.end and span.start < stop for first, stop in found) > 1
-            for span in note.mentions
+            for span in family.targets
         )
     return Representation(
         notes_seen, refused, mentions, representable, policy, boundary, 0, decoded, spanning

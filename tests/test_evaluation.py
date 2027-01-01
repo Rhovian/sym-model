@@ -1,5 +1,7 @@
 import unittest
 from collections.abc import Mapping
+from dataclasses import replace
+from pathlib import Path
 
 from sym_model.evaluation import (
     FLOW,
@@ -11,11 +13,24 @@ from sym_model.evaluation import (
     Scores,
     evaluate,
 )
-from sym_model.records import ABSENT, AFFIRMED, Claim, Note, Prediction, RecordError, Span, merge
+from sym_model.projections import tagger_targets
+from sym_model.records import (
+    ABSENT,
+    AFFIRMED,
+    Claim,
+    Note,
+    Prediction,
+    RecordError,
+    Span,
+    merge,
+    read_notes,
+    read_predictions,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 type Predictions = dict[str, list[Prediction]]
 
-# Only offsets, kinds and the category reach the scorer. The texts are invented.
 TEA, RICE, TOAST = Span("drink", 0, 3), Span("food", 4, 8), Span("food", 8, 13)
 # "Tea, no chest pain." labels the drink present and the whole symptom absent.
 PAIN, INSIDE, AROUND = Span("symptom", 8, 18), Span("symptom", 14, 18), Span("symptom", 5, 18)
@@ -23,8 +38,10 @@ PAIN, INSIDE, AROUND = Span("symptom", 8, 18), Span("symptom", 14, 18), Span("sy
 PLANNED, DRANK = Span("drink", 10, 13), Span("drink", 36, 39)
 OTHER_KIND = Span("symptom", 0, 3)  # a third kind drafted at a labeled mention
 # Claims with no occurrence. One the writer hedged, one whose subject the
-# annotator could not establish, and one that was never the writer's.
-HEDGED, UNKNOWN, NOT_MINE = Claim(assertion="uncertain"), Claim("unknown"), Claim("other")
+# annotator could not establish, and one that was never the writer's. A
+# passage reporting nobody's consumption reaches the scorer from the fixture.
+HEDGED, UNKNOWN = Claim(assertion="uncertain"), Claim("unknown")
+NOT_MINE = Claim("other")
 
 
 #: One stage's published counts, any of which may be null where unavailable.
@@ -65,6 +82,16 @@ def notes(mentions: Mapping[Span, bool | Claim], category: str = "mixed") -> dic
     return {"a": Note(category, "invented note", claims)}
 
 
+def decisions() -> tuple[dict[str, Note], Predictions]:
+    """Load the decisions fixture, rejecting dropped predictions."""
+    notes = read_notes((ROOT / "examples/decisions.jsonl").read_bytes())
+    predictions, dropped = read_predictions(
+        (ROOT / "examples/decisions-predictions.jsonl").read_bytes(), notes
+    )
+    assert dropped == 0, f"the fixture holds {dropped} malformed predicted spans"
+    return notes, predictions
+
+
 def drafts(*spans: Span, had: bool = True, score: float = 1) -> Predictions:
     return {"a": [Prediction(span, had, score) for span in spans]}
 
@@ -81,9 +108,11 @@ def supplied(pass_: Predictions, merged: bool, step: int) -> Predictions:
 
 PRESENT = notes({TEA: True}, "single")
 #: The vector a withheld mention on a present item produces, whatever the split.
-WITHHELD = "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked"
+#: The invented fixture carrying the policy contrasts, read once.
+DECISIONS = decisions()
+WITHHELD = "1 0 0 0 - 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked"
 #: What that same note scores once only one of the two claims is confident.
-DRAFTED = "1 0 0 1 1 1 1 1 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 undecided"
+DRAFTED = "1 1 0 0 0 1 1 1 1 1 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 undecided"
 RAMBLE = notes({TEA: True, RICE: False}, "ramble")
 HIT = Prediction(TEA, True, 0.7)
 REPEATED = hits(HIT, HIT, Prediction(RICE, False, 1), Prediction(RICE, True, 0.69))
@@ -100,9 +129,11 @@ KIND_AND_EXTRA = {
 }
 
 # Cases assert the whole vector against the header, so a rename fails. Order is documented only.
-COLUMNS = """notes wrong_notes wrong_note_rate exact_notes exact_note_rate found items recall
-    ramble_found ramble_items ramble_recall missed_items wrong_items false_events wrong_kinds
-    wrong_subjects unresolved_overlaps unresolved_unlabeled unresolved_mentions
+COLUMNS = """notes notes_with_drafts wrong_notes wrong_note_rate wrong_note_rate_with_drafts
+    exact_notes exact_note_rate found items recall ramble_found ramble_items ramble_recall
+    missed_items wrong_items false_events wrong_kinds wrong_subjects uncertain_items
+    reviewed_mistakes unresolved_overlaps unresolved_unlabeled confirmed_false_events
+    unresolved_mentions
     unresolved_annotations contradicted_mentions drafts_on_empty_notes suppressed_by_occurrence
     suppressed_expected_mentions dropped_predictions review_queue unresolved gate"""
 
@@ -112,7 +143,7 @@ CASES = (
         RAMBLE,
         REPEATED,
         0.7,
-        "1 0 0 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 undecided",
+        "1 1 0 0 0 1 1 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 undecided",
     ),
     (
         # Equality admits the 0.69 positive beside the absent claim at 1.0, and
@@ -122,58 +153,63 @@ CASES = (
         RAMBLE,
         REPEATED,
         0.69,
-        "1 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
+        "1 1 0 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
     (
         "a wrong kind and an unlabeled draft differ",
         TWO_NOTES,
         KIND_AND_EXTRA,
         0.0,
-        "2 1 0.5 1 0.5 1 2 0.5 0 1 0 1 2 0 1 0 0 1 0 0 0 0 0 0 0 3 1 blocked",
+        "2 2 1 0.5 0.5 1 0.5 1 2 0.5 0 1 0 1 2 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 3 1 blocked",
     ),
     (
         "containment either way is unresolved",
         OVERLAPS,
         drafts(TEA, INSIDE, AROUND),
         0.0,
-        "1 1 1 0 0 1 1 1 0 0 - 0 2 0 0 0 2 0 0 0 0 0 0 0 0 2 2 blocked",
+        "1 1 1 1 1 0 0 1 1 1 0 0 - 0 2 0 0 0 0 0 2 0 0 0 0 0 0 0 0 0 2 2 blocked",
     ),
     (
         "a repeated word scores by offsets, not text or kind",
         notes({PLANNED: False, DRANK: True}, "ramble"),
         drafts(PLANNED, DRANK, score=0.8),
         0.5,
-        "1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 0 0 0 0 0 0 0 1 0 pending_ruling",
+        "1 1 1 1 1 0 0 1 1 1 1 1 1 0 1 1 0 0 0 0 0 0 1 0 0 0 0 0 0 0 1 0 pending_ruling",
     ),
     (
         "a labeled negative is a false event under any kind",
         notes({TEA: True, TOAST: False}),
         drafts(Span("symptom", 8, 13)),
         0.0,
-        "1 1 1 0 0 0 1 0 0 0 - 1 1 1 0 0 0 0 0 0 0 0 0 0 0 2 0 pending_ruling",
+        "1 1 1 1 1 0 0 0 1 0 0 0 - 1 1 1 0 0 0 0 0 0 1 0 0 0 0 0 0 0 2 0 pending_ruling",
     ),
     (
         "a note with no positives has no denominator and no slice",
         notes({TEA: False}, "empty"),
         drafts(TEA),
         1.0,
-        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 0 1 0 0 0 1 0 pending_ruling",
+        "1 1 1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 1 0 0 0 1 0 0 0 1 0 pending_ruling",
     ),
     (
-        # Neither a recall target nor a negative: the claim itself is open.
-        "an unsettled claim is reported rather than guessed",
+        "a draft on a hedged item is a wrong item and no confirmed false event",
         notes({TEA: HEDGED}, "single"),
         drafts(TEA),
         0.0,
-        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 1 1 0 0 0 0 0 2 2 blocked",
+        "1 1 1 1 1 0 0 0 0 - 0 0 - 0 1 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0 1 0 undecided",
     ),
     (
-        # Pending with nothing drafted is still pending, so it is not an exact note.
-        "an open claim keeps a note out of the exact count without a draft",
+        "a draft on a pending mention is unresolved rather than wrong",
+        notes({TEA: UNKNOWN}, "single"),
+        drafts(TEA),
+        0.0,
+        "1 1 0 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 0 0 1 1 0 0 0 0 0 2 2 blocked",
+    ),
+    (
+        "abstaining on a hedged item is an exact note and an undefined rate",
         notes({TEA: HEDGED}, "single"),
         drafts(),
         0.0,
-        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 1 blocked",
+        "1 0 0 0 - 1 1 0 0 - 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 undecided",
     ),
     (
         # An open claim suppresses nothing else on its note, and an unknown subject
@@ -182,7 +218,24 @@ CASES = (
         notes({TEA: UNKNOWN, RICE: False}),
         drafts(RICE),
         0.0,
-        "1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 1 0 0 0 0 0 2 1 blocked",
+        "1 1 1 1 1 0 0 0 0 - 0 0 - 0 1 1 0 0 0 0 0 0 1 0 1 0 0 0 0 0 2 1 blocked",
+    ),
+    (
+        "a hedge beside a definite item costs only the hedge",
+        notes({TEA: True, RICE: HEDGED}),
+        drafts(TEA, RICE),
+        0.0,
+        "1 1 1 1 1 0 0 1 1 1 0 0 - 0 1 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0 undecided",
+    ),
+    (
+        "the policy contrasts score as the guide says they do",
+        DECISIONS[0],
+        DECISIONS[1],
+        0.70,
+        (
+            "13 12 8 0.615385 0.666667 5 0.384615 10 10 1 1 1 1 0 10 2 0 2 3 0 1 2 4 0 0 0 5"
+            " 0 0 0 10 3 blocked"
+        ),
     ),
     (
         # The writer never denied the soup, so this is not a false event.
@@ -190,14 +243,14 @@ CASES = (
         notes({TEA: NOT_MINE, RICE: True}),
         drafts(TEA, RICE),
         0.0,
-        "1 1 1 0 0 1 1 1 0 0 - 0 1 0 0 1 0 0 0 0 0 0 0 0 0 1 0 pending_ruling",
+        "1 1 1 1 1 0 0 1 1 1 0 0 - 0 1 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 1 0 pending_ruling",
     ),
     (
         "a confident draft called absent on a real mention is queued once",
         notes({TEA: True}, "single"),
         drafts(TEA, had=False),
         0.5,
-        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 0 0 1 1 0 1 0 undecided",
+        "1 0 0 0 - 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 0 0 0 0 0 1 1 0 1 0 undecided",
     ),
     # --- #31. One mention, two confident claims. ---
     (
@@ -223,7 +276,7 @@ CASES = (
         notes({TEA: False}, "empty"),
         SPLIT,
         0.70,
-        "1 0 0 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
+        "1 0 0 0 - 0 0 0 0 - 0 0 - 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
     (
         # `>` in place of `>=` would admit one claim and draft it.
@@ -255,7 +308,7 @@ CASES = (
         PRESENT,
         hits(Prediction(TEA, True, 0.75), Prediction(Span("food", 0, 3), True, 0.99)),
         0.70,
-        "1 0 0 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
+        "1 0 0 0 - 0 0 0 1 0 0 0 - 1 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
     (
         # Identical offsets, not identical text: the drink the writer had is
@@ -268,7 +321,7 @@ CASES = (
             Prediction(DRANK, True, 0.75),
         ),
         0.70,
-        "1 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
+        "1 1 0 0 0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 1 1 blocked",
     ),
 )
 
@@ -296,32 +349,17 @@ class EvaluationTest(unittest.TestCase):
                 self.assertEqual(partition, plain["wrong_items"])
 
     def test_review_queue_and_dropped_outputs(self) -> None:
-        # One entry per error, ordered by offsets inside the note.
-        self.assertEqual(
-            evaluate(OVERLAPS, drafts(INSIDE), 0).queue,
-            (Finding("a", "missed_mentions", TEA), Finding("a", "unresolved_overlaps", INSIDE)),
-        )
-        # A discarded malformed output is unexplained, so the run cannot pass.
-        self.assertEqual(evaluate(RAMBLE, REPEATED, 0.7, dropped=1).metrics["gate"], "blocked")
-        # The range alone is the mention's identity, so a wrong kind at a pending
-        # mention's own boundaries is pending too rather than a wrong kind.
-        self.assertEqual(
-            evaluate(notes({TEA: HEDGED}), drafts(OTHER_KIND), 0).queue,
-            (
-                Finding("a", "writer_uncertainty", TEA),
-                Finding("a", "unresolved_mentions", OTHER_KIND),
-            ),
-        )
-        # An unknown subject is queued under its own open question, with no draft.
-        self.assertEqual(
-            evaluate(notes({TEA: UNKNOWN}), drafts(), 0).queue,
-            (Finding("a", "unknown_subject", TEA),),
-        )
-        # Queued once under the lowest kind, not per competing kind nor as an omission.
         clash = hits(Prediction(Span("food", 0, 3), True, 1), Prediction(TEA, False, 1))
-        self.assertEqual(
-            evaluate(PRESENT, clash, 0).queue, (Finding("a", "contradicted_mentions", TEA),)
-        )
+        for gold, predicted, errors in (
+            (OVERLAPS, drafts(INSIDE), [("missed_mentions", TEA), ("unresolved_overlaps", INSIDE)]),
+            (notes({TEA: HEDGED}), drafts(OTHER_KIND), [("uncertain_items", OTHER_KIND)]),
+            (notes({TEA: UNKNOWN}), drafts(), [("unknown_subject", TEA)]),
+            (PRESENT, clash, [("contradicted_mentions", TEA)]),
+        ):
+            with self.subTest(reason=errors[0][0]):
+                expected = tuple(Finding("a", r, s, gold["a"].revision) for r, s in errors)
+                self.assertEqual(evaluate(gold, predicted, 0).queue, expected)
+        self.assertEqual(evaluate(RAMBLE, REPEATED, 0.7, dropped=1).metrics["gate"], "blocked")
 
     def test_stages_account_for_what_each_one_prevented_and_cost(self) -> None:
         # Defects this catches: counting an accurate absence as a wrong item the
@@ -361,23 +399,39 @@ class EvaluationTest(unittest.TestCase):
                 {"confidence": (2, 0, 2, 1, 1), "drafts": (0, 0, 0, 0, 0)},
             ),
         )
-        # Two windows, one claim, scores straddling the threshold: collapsing to
-        # the weaker one would drop a draft the pass is entitled to, which is
-        # also what the earlier `score >= threshold` over the raw list admitted.
+        # A matching change to gold and prediction can hide an incorrect boundary.
+        policy = read_notes((ROOT / "examples/policy.jsonl").read_bytes())
+        for key in ("uncertain", "supplement"):
+            actual, checked = DECISIONS[0][key], policy[key]
+            self.assertEqual(actual.text, checked.text)
+            self.assertEqual(tagger_targets(actual), tagger_targets(checked))
+        rules_run = evaluate(*DECISIONS, 0.70, stage="raw")
+        self.assertEqual((rules_run.metrics["found"], rules_run.metrics["items"]), (10, 10))
+        self.assertEqual(flow(rules_run)["context"], (20, 16, 4, 4, 0))
+        # A duplicate across windows must keep the higher score.
         straddle = hits(Prediction(TEA, True, 0.6), Prediction(TEA, True, 0.8))
         kept = evaluate(PRESENT, straddle, 0.7, stage="raw")
         self.assertEqual(flow(kept)["confidence"], (1, 1, 0, 0, 0))
         self.assertEqual(kept.metrics["found"], 1)
-        # A removal on a mention no policy has settled is pending, not prevented.
-        hedged = evaluate(notes({TEA: HEDGED}), drafts(TEA, score=0.4), 0.5, stage="raw")
-        self.assertEqual(flow(hedged)["confidence"], (1, 0, 1, 0, 0))
-        # Grading is exact: the right occurrence under the wrong kind is a wrong
-        # claim, and an unsettled claim is pending rather than either.
-        graded = evaluate(
-            notes({TEA: True, RICE: HEDGED}), drafts(OTHER_KIND, RICE), 0.0, stage="raw"
-        ).accounting["understanding"]
-        assert isinstance(graded, dict)
-        self.assertEqual(tuple(graded[key] for key in OBSERVED), (0, 0, 1, 1))
+        # Withholding a hedge prevents a wrong draft. An unknown subject stays pending.
+        for claim, consequence in ((HEDGED, (1, 0, 1, 1, 0)), (UNKNOWN, (1, 0, 1, 0, 0))):
+            removed = evaluate(notes({TEA: claim}), drafts(TEA, score=0.4), 0.5, stage="raw")
+            with self.subTest(assertion=claim.assertion, subject=claim.subject):
+                self.assertEqual(flow(removed)["confidence"], consequence)
+        # A hedge leaves occurrence unknown, so even a predicted denial grades as pending.
+        for predicted, grades in (
+            (drafts(OTHER_KIND, RICE, TOAST), (0, 0, 1, 2)),
+            (hits(Prediction(RICE, False, 1)), (0, 0, 0, 1)),
+        ):
+            graded = evaluate(
+                notes({TEA: True, RICE: HEDGED, TOAST: UNKNOWN}),
+                predicted,
+                0.0,
+                stage="raw",
+            ).accounting["understanding"]
+            assert isinstance(graded, dict)
+            with self.subTest(grades=grades):
+                self.assertEqual(tuple(graded[key] for key in OBSERVED), grades)
         for name, gold, predictions, threshold, expected in cases:
             scores = evaluate(gold, predictions, threshold, stage="raw")
             measured = flow(scores)
@@ -435,6 +489,101 @@ class EvaluationTest(unittest.TestCase):
             # `context` only runs on a raw pass, so it is no cut point here.
             with self.subTest(cutoff=refused), self.assertRaises(RecordError):
                 evaluate(PRESENT, drafts(TEA), 0.5, cutoff=refused)
+
+    def test_a_reviewed_verdict_reaches_the_count_without_touching_the_gold(self) -> None:
+        notes, predictions = DECISIONS
+        before = {key: dict(note.events) for key, note in notes.items()}
+
+        def entry_for(key: str, reason: str, span: Span) -> Finding:
+            return Finding(key, reason, span, notes[key].revision)
+
+        denied = notes["negated"]
+        reordered = replace(denied, events=dict(reversed(denied.events.items())))
+        hedged = replace(denied, events=denied.events | {PAIN: HEDGED})
+        partial = Finding("negated", "unresolved_overlaps", INSIDE, reordered.revision)
+        overlap = {partial: "false_events"}
+        usual = entry_for("usual", "unresolved_unlabeled", Span("medication", 37, 42))
+        supplement = entry_for("supplement", "unresolved_unlabeled", Span("medication", 27, 37))
+        ordinary = dict.fromkeys((usual, supplement), "reviewed_mistakes")
+        hedge = entry_for("forgotten", "uncertain_items", Span("food", 26, 30))
+        planted = entry_for("planted", "wrong_subjects", Span("drink", 40, 43))
+        denial = entry_for("worry", "false_events", Span("symptom", 17, 22))
+        errors = [
+            hedge,
+            entry_for("forgotten", "uncertain_items", Span("drink", 38, 42)),
+            entry_for("forgotten", "uncertain_items", Span("medication", 51, 61)),
+            entry_for("others", "wrong_subjects", Span("food", 8, 12)),
+            planted,
+            entry_for("skipped", "false_events", Span("food", 8, 14)),
+            denial,
+            partial,
+            *ordinary,
+        ]
+        for verdicts in ({}, overlap, overlap | ordinary):
+            with self.subTest(reviewed=len(verdicts)):
+                expected = [replace(f, reason=verdicts.get(f, f.reason)) for f in errors]
+                run = evaluate(notes, predictions, 0.70, resolutions=verdicts)
+                self.assertCountEqual(run.queue, expected)
+                self.assertEqual({key: n.events for key, n in notes.items()}, before)
+                metrics = run.metrics
+                for reason in REASONS:
+                    self.assertEqual(metrics[reason], sum(f.reason == reason for f in expected))
+                self.assertEqual(metrics["items"], 10)
+                self.assertEqual(metrics["found"], 10)
+                self.assertEqual(metrics["recall"], 1.0)
+                self.assertEqual(metrics["wrong_notes"], 8)
+                self.assertEqual(metrics["wrong_items"], 10)
+                self.assertEqual(metrics["review_queue"], 10)
+                self.assertEqual(metrics["confirmed_false_events"], 5 if verdicts else 4)
+                self.assertEqual(metrics["unresolved"], 3 - len(verdicts))
+                gate = "pending_ruling" if len(verdicts) == 3 else "blocked"
+                self.assertEqual(metrics["gate"], gate)
+        old = notes["usual"]
+        skipped = replace(old, text=old.text.replace("my usual", "I missed"))
+        for changed in (skipped, replace(old, events={}), replace(old, category="ramble")):
+            with self.assertRaises(RecordError):
+                evaluate(notes | {"usual": changed}, predictions, 0.70, resolutions=ordinary)
+
+        for finding, verdict in (
+            (partial, "wrong_kinds"),
+            (replace(partial, revision=hedged.revision), "uncertain_items"),
+            (replace(partial, span=Span("drink", *INSIDE.range)), "false_events"),
+            (replace(partial, reason="unresolved_unlabeled"), "false_events"),
+            (replace(partial, span=AROUND), "false_events"),
+            (replace(partial, note="absent"), "false_events"),
+            (planted, "reviewed_mistakes"),
+            (denial, "reviewed_mistakes"),
+            (hedge, "false_events"),
+        ):
+            with self.subTest(refused=finding), self.assertRaises(RecordError):
+                evaluate(notes, predictions, 0.70, resolutions={finding: verdict})
+
+        # Before conflict filtering, a ruling must identify exactly one draft.
+        gold = {"a": Note("empty", "Output tea. Maybe green tea.", {Span("drink", 18, 27): HEDGED})}
+
+        def replay(finding: Finding, verdict: str, *extra: Span) -> Scores:
+            return evaluate(
+                gold,
+                drafts(finding.span, *extra),
+                0.5,
+                stage="raw",
+                cutoff="confidence",
+                resolutions={finding: verdict},
+            )
+
+        instruction = Finding("a", "unresolved_unlabeled", Span("drink", 7, 10), gold["a"].revision)
+        uncertain = Finding("a", "unresolved_overlaps", Span("drink", 24, 27), gold["a"].revision)
+        for entry, reason, confirmed in (
+            (instruction, "wrong_subjects", 1),
+            (uncertain, "uncertain_items", 0),
+        ):
+            with self.subTest(reason=reason):
+                run = replay(entry, reason)
+                self.assertEqual(run.queue, (replace(entry, reason=reason),))
+                self.assertEqual(run.metrics[reason], 1)
+                self.assertEqual(run.metrics["confirmed_false_events"], confirmed)
+        with self.assertRaises(RecordError):
+            replay(instruction, "wrong_subjects", Span("food", *instruction.span.range))
 
     def test_invalid_threshold(self) -> None:
         for threshold in (-0.1, 1.01, float("nan")):

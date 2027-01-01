@@ -1,7 +1,15 @@
 import json
 import unittest
 
-from sym_model.records import ABSENT, Claim, RecordError, Span, read_notes, read_predictions
+from sym_model.records import (
+    ABSENT,
+    AFFIRMED,
+    Claim,
+    RecordError,
+    Span,
+    read_notes,
+    read_predictions,
+)
 
 
 def note(text: str, *spans: object) -> bytes:
@@ -18,8 +26,10 @@ class NotesTest(unittest.TestCase):
             "🌱 Tea, no Tea.", dict(TEA, start=2, end=5), dict(TEA, start=10, end=13, had=False)
         )
         record = read_notes(data)["n"]
-        self.assertEqual(record.mentions, {Span("drink", 2, 5): True, Span("drink", 10, 13): False})
-        for mention in record.mentions:
+        self.assertEqual(
+            record.events, {Span("drink", 2, 5): AFFIRMED, Span("drink", 10, 13): ABSENT}
+        )
+        for mention in record.events:
             self.assertEqual(record.text[mention.start : mention.end], "Tea")
 
     def test_preserve_combining_marks(self) -> None:
@@ -99,17 +109,23 @@ class NotesTest(unittest.TestCase):
         rich = {"kind": "food", "start": 10, "end": 14, "assertion": "uncertain"}
         hedged = read_notes(note("Maybe ate rice.", rich))["n"].events[Span("food", 10, 14)]
         # A row carrying a claim need not repeat the flag, and nothing is guessed.
-        self.assertEqual((hedged.subject, hedged.occurred, hedged.drafted), ("writer", None, None))
+        self.assertEqual((hedged.subject, hedged.occurred, hedged.drafted), ("writer", None, False))
         # A v1 negative records no reason, and the reader does not invent one.
         self.assertEqual(
             read_notes(note("Tea", TEA | {"had": False}))["n"].events[TEA_SPAN], ABSENT
         )
-        # Someone else's hedge is still decisive: it was not the writer's either way.
-        other = Claim("other", "uncertain")
-        self.assertEqual((other.occurred, other.drafted, other.settled), (None, False, True))
+        for claim in (Claim("other", "uncertain"), Claim("nobody"), Claim("nobody", "skipped")):
+            with self.subTest(subject=claim.subject, assertion=claim.assertion):
+                self.assertEqual(
+                    (claim.occurred, claim.drafted, claim.settled), (None, False, True)
+                )
         # An unknown subject settles nothing, so its draft decision stays pending.
         unknown = Claim("unknown")
         self.assertEqual((unknown.occurred, unknown.drafted, unknown.settled), (None, None, False))
+        for contradiction in ({"had": True, "assertion": "uncertain"}, {"had": False}):
+            row = {"kind": "food", "start": 10, "end": 14, **contradiction, "subject": "nobody"}
+            with self.subTest(row=sorted(contradiction)), self.assertRaises(RecordError):
+                read_notes(note("Maybe ate rice.", row))
 
     def test_invalid_predictions_are_dropped(self) -> None:
         valid = TEA | {"score": 0.8}

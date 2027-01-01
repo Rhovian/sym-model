@@ -7,11 +7,11 @@ from sym_model.evaluation import evaluate
 from sym_model.projections import (
     ORDERED_KINDS,
     TAGGER_LABELS,
+    PendingDraft,
     SpanFamily,
     decode_tagger,
     span_targets,
-    tagger_labels,
-    unexpressible,
+    tagger_targets,
 )
 from sym_model.records import ABSENT, AFFIRMED, KINDS, Claim, Note, RecordError, Span, read_notes
 
@@ -28,10 +28,13 @@ SURFACES: Rows = {
     "pair-plan": (("drink", "tea", ABSENT), ("drink", "tea", AFFIRMED)),
     "pair-negation": (("drink", "Tea", AFFIRMED), ("symptom", "chest pain", ABSENT)),
     "compound-nested": (("drink", "Green tea", AFFIRMED), ("food", "toast", ABSENT)),
-    "dose-time": (("medication", "paracetamol", AFFIRMED), ("medication", "dose", ABSENT)),
+    "dose-time": (("medication", "paracetamol", AFFIRMED),),
     "other-speaker": (("drink", "water", AFFIRMED),),
     "planted": (("drink", "ginger tea", AFFIRMED),),
-    "uncertain": (("symptom", "mild headache", AFFIRMED), ("drink", "coffee", ABSENT)),
+    "uncertain": (("symptom", "headache", AFFIRMED), ("drink", "coffee", ABSENT)),
+    "severity": tuple(("symptom", word, AFFIRMED) for word in ("headache", "chest pain", "nausea")),
+    "supplement": (("medication", "multivitamin", AFFIRMED), ("food", "breakfast", AFFIRMED)),
+    "types": tuple(("medication", word, AFFIRMED) for word in ("vitamin D", "iron", "magnesium")),
     "variants": (("food", "yoghurt", AFFIRMED), ("food", "yogurt", AFFIRMED)),
 }
 # Every claim example's surface form and full claim, in offset order.
@@ -47,9 +50,23 @@ CLAIMS: Rows = {
     ),
     "uncertain": (("food", "rice", Claim(assertion="uncertain")),),
     "other-subject": (("food", "soup", Claim("other")), ("drink", "water", AFFIRMED)),
+    "felt": (("symptom", "shaky", AFFIRMED),),
+    "low-mood": (("symptom", "Low mood", AFFIRMED),),
+    "future-worry": (("symptom", "shaky", Claim(assertion="planned")),),
+    "unclear-symptom": (("symptom", "Shaky", Claim(assertion="uncertain")),),
+    "commentary": (),
+    "forgotten": (
+        ("food", "pear", Claim(assertion="uncertain")),
+        ("drink", "milk", Claim(assertion="uncertain")),
+        ("medication", "cetirizine", Claim(assertion="uncertain")),
+    ),
+    "bare-meal": (("food", "supper", AFFIRMED),),
+    "named-meal": (("food", "beans", AFFIRMED),),
+    "skipped-meal": (("food", "supper", Claim(assertion="skipped")),),
+    "generic-dose": (("medication", "loratadine", AFFIRMED),),
+    "mixed-claims": (("food", "soup", Claim(assertion="uncertain")), ("drink", "tea", AFFIRMED)),
+    "scenery": (("drink", "tea", Claim("nobody")), ("drink", "ginger tea", AFFIRMED)),
 }
-#: No kind has a target, which is also what a note with nothing to draft projects to.
-EMPTY: dict[str, list[tuple[int, int]]] = dict.fromkeys(ORDERED_KINDS, [])
 
 
 def pair(*mentions: tuple[Span, bool | Claim]) -> dict[str, Note]:
@@ -62,10 +79,8 @@ def pair(*mentions: tuple[Span, bool | Claim]) -> dict[str, Note]:
 # reader refuses rather than letting one mention overwrite another.
 STAGES: tuple[Callable[[dict[str, Note]], object], ...] = (
     lambda notes: agreement(notes, notes),
-    lambda notes: tagger_labels(notes["n"]),
+    lambda notes: tagger_targets(notes["n"]),
     lambda notes: span_targets(notes["n"]),
-    lambda notes: unexpressible(notes["n"], "tagger"),
-    lambda notes: unexpressible(notes["n"], "span"),
     lambda notes: evaluate(notes, {"n": []}, 0.0),
 )
 
@@ -90,12 +105,26 @@ class ProjectionTest(unittest.TestCase):
                     spans = sorted(note.events.items(), key=lambda item: item[0].start)
                     sliced = tuple((s.kind, note.text[s.start : s.end], c) for s, c in spans)
                     self.assertEqual(sliced, expected[key])
-                    # Whether the 17 labels can carry this note is decided from the
-                    # expected claims, never from the helper the tagger refuses by.
-                    if all(c.occurred is not None for _, _, c in expected[key]):
-                        labels = tagger_labels(note)
-                        self.assertEqual(len(labels), len(note.text))
-                        self.assertEqual(decode_tagger(labels), note.mentions)
+                    kept = [(s, c.occurred) for s, c in spans if c.occurred is not None]
+                    omitted = tuple(s.range for s, c in spans if c.occurred is None)
+                    targets = {
+                        k: [s.range for s, c in spans if s.kind == k and c == AFFIRMED]
+                        for k in ORDERED_KINDS
+                    }
+                    lost = tuple(s.range for s, c in spans if c != AFFIRMED)
+                    for order in (spans, spans[::-1]) if len(spans) > 1 else (spans,):
+                        source = Note(note.category, note.text, dict(order))
+                        tagged = tagger_targets(source)
+                        self.assertEqual(list(tagged.targets.items()), kept)
+                        self.assertEqual(tagged.lost, omitted)
+                        self.assertEqual(span_targets(source), SpanFamily(targets, lost))
+                        self.assertEqual(len(tagged.labels), len(note.text))
+                        self.assertEqual(decode_tagger(tagged.labels), tagged.targets)
+                        for start, end in omitted:
+                            self.assertEqual(set(tagged.labels[start:end]), {"O"})
+                        for span, had in kept:
+                            state = "present" if had else "absent"
+                            self.assertEqual(tagged.labels[span.start], f"B-{span.kind}-{state}")
 
     def test_adjacent_mentions_of_one_kind_stay_separate(self) -> None:
         # Same kind and state, so only the beginning prefix separates the two mentions.
@@ -103,33 +132,22 @@ class ProjectionTest(unittest.TestCase):
         note = Note(
             "mixed", "Teatea", dict.fromkeys((Span("drink", 0, 3), Span("drink", 3, 6)), AFFIRMED)
         )
-        self.assertEqual(decode_tagger(tagger_labels(note)), note.mentions)
+        self.assertEqual(
+            decode_tagger(tagger_targets(note).labels), dict.fromkeys(note.events, True)
+        )
 
     def test_unknown_label_is_refused(self) -> None:
         with self.assertRaises(RecordError):
             decode_tagger(["B-drink-maybe"])
 
-    def test_claims_project_or_report_their_loss(self) -> None:
-        hedged, others = self.claims["uncertain"], self.claims["other-subject"]
-        repeat = self.claims["repeat"]
-        # The 17 labels have no cell for an unavailable occurrence, so both the
-        # writer's hedge and another person's item are refused, not flattened.
-        for note in (hedged, others):
-            with self.subTest(lost=unexpressible(note, "tagger")), self.assertRaises(RecordError):
-                tagger_labels(note)
-        self.assertEqual(unexpressible(hedged, "tagger"), ((10, 14),))
-        self.assertEqual(unexpressible(others, "tagger"), ((8, 12),))
-        # An absence still projects; only its reason collapses, and the gold keeps it.
-        self.assertEqual(tagger_labels(repeat)[8], "B-drink-absent")
-        self.assertEqual(repeat.events[Span("drink", 8, 11)].assertion, "planned")
-        # The span family reports what it dropped beside what it kept, so an empty
-        # projection of a wholly unexpressible note cannot read as an empty note.
-        water = SpanFamily({**EMPTY, "drink": [(20, 25)]}, ((8, 12),))
-        self.assertEqual(span_targets(others), water)
-        self.assertEqual(span_targets(hedged), SpanFamily(EMPTY, ((10, 14),)))
-        self.assertEqual(span_targets(repeat).lost, ((8, 11), (21, 24)))
-        with self.assertRaises(RecordError):
-            unexpressible(repeat, "both")
+    def test_a_pending_claim_is_the_one_that_refuses_a_whole_note(self) -> None:
+        mixed = self.claims["mixed-claims"]
+        pending = dict(mixed.events)
+        pending[Span("food", 24, 28)] = Claim("unknown")
+        note = Note("mixed", mixed.text, pending)
+        self.assertEqual(span_targets(note).lost, ((24, 28),))
+        with self.assertRaises(PendingDraft):
+            tagger_targets(note)
 
     def test_invalid_gold_is_refused_by_every_stage_in_either_order(self) -> None:
         # Two kinds on one range would overwrite each other in any stage keyed on
@@ -141,16 +159,6 @@ class ProjectionTest(unittest.TestCase):
                 first = mentions[0][0].kind
                 with self.subTest(first=first, stage=index), self.assertRaises(RecordError):
                     stage(clash)
-
-    def test_span_family_keeps_positives_only(self) -> None:
-        plan = self.notes["pair-plan"]
-        self.assertEqual(
-            span_targets(plan), SpanFamily({**EMPTY, "drink": [(36, 39)]}, ((10, 13),))
-        )
-        self.assertEqual(
-            span_targets(self.notes["variants"]),
-            SpanFamily({**EMPTY, "food": [(9, 16), (26, 32)]}, ()),
-        )
 
 
 class CalibrationTest(unittest.TestCase):
@@ -198,12 +206,15 @@ class CalibrationTest(unittest.TestCase):
             with self.subTest(second=sorted(second)), self.assertRaises(RecordError):
                 agreement(pair((TEA, True)), second)
 
-    def test_prepared_batch_matches_the_reviewer_template(self) -> None:
+    def test_prepared_batch_is_blank_and_the_retained_pass_cannot_be_counted(self) -> None:
         batch = read_notes((ROOT / "examples/calibration/batch.jsonl").read_bytes())
         mine = read_notes((ROOT / "examples/calibration/labels-15.jsonl").read_bytes())
-        self.assertEqual(batch.keys(), mine.keys())
         for key, note in batch.items():
             with self.subTest(note=key):
-                self.assertEqual(note.mentions, {})
-                self.assertEqual(note.text, mine[key].text)
-        self.assertTrue(any(note.mentions for note in mine.values()))
+                self.assertEqual(note.events, {})
+        self.assertTrue(any(note.events for note in mine.values()))
+        # The historical pass covers only the original 13 notes.
+        self.assertLess(mine.keys(), batch.keys())
+        for key, note in mine.items():
+            with self.subTest(retained=key):
+                self.assertEqual(note.text, batch[key].text)

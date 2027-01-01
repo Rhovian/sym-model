@@ -60,6 +60,30 @@ The [scorer](docs/protocol.md#metrics) flags ambiguous errors for review.
 It can't declare a model ready. Use `--review PATH` outside the checkout
 for private per-note errors. Publish aggregate counts only.
 
+## Which suggestions count as false events?
+
+Suggesting a skipped meal counts as a confirmed false event. Suggesting a
+dose the writer cannot remember taking is also wrong, but the writer may
+have taken it. Try both cases on 13 invented notes with handwritten
+predictions.
+
+```sh
+uv run --locked python -m sym_model evaluate \
+  examples/decisions.jsonl examples/decisions-predictions.jsonl \
+  --candidate fixture --threshold 0.70
+```
+
+The scorer finds 10/10 eligible items. Of ten wrong suggestions, four
+are confirmed false events, three concern uncertain consumption and three
+need [private review](docs/annotation.md#adjudicating-an-unresolved-draft).
+The [selection limit](https://github.com/Rhovian/sym-model/issues/17) is zero
+confirmed false events.
+
+Eight notes have a wrong suggestion. That's 8/13 (62%) overall and 8/12
+(67%) among notes with suggestions. The second rate is undefined if the
+model abstains everywhere. See the [current results](docs/evidence.md#drafts-and-projections)
+and [how review changes the counts](docs/evidence.md#final-drafts-and-private-review).
+
 ## What a dictionary already does
 
 Before measuring a model, measure the rules a model has to beat. This runs a

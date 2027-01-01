@@ -1,8 +1,8 @@
 """Dev scoring with exact boundaries, separated error reasons and a review queue."""
 
 from collections import Counter
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 
 from . import rules
 from .records import (
@@ -24,18 +24,29 @@ type Metrics = dict[str, float | int | str | None]
 UNRESOLVED = ("unresolved_overlaps", "unresolved_unlabeled")
 # Every wrong item falls in exactly one reason, so these sum to `wrong_items`.
 # `false_events` keeps its original meaning, the writer's own item labeled as not
-# having reached them. A draft on another person's item is counted apart rather
-# than folded into it.
-REASONS = ("false_events", "wrong_kinds", "wrong_subjects", *UNRESOLVED)
-# Outside that partition, because none of these is a wrong item. An unsettled
-# claim, a draft sitting on one, and a mention two confident predictions
-# contradict each other about all block the gate without counting as errors.
-# The first two are pending because no approved policy settles them; the third
-# blocks by the owner's ruling on a contradicted mention. Each is also a review
-# reason, so the queue entry and the published count carry one name.
+# having reached them; a draft on an item that was nobody's or another person's,
+# or on one the writer could not say they had, is counted apart from it.
+REASONS = (
+    "false_events",
+    "wrong_kinds",
+    "wrong_subjects",
+    "uncertain_items",
+    "reviewed_mistakes",
+    *UNRESOLVED,
+)
+# A private ruling can replace an unresolved reason. Only the first two
+# reasons establish a false event, whether measured directly or reviewed.
+CONFIRMED = ("false_events", "wrong_subjects")
+VERDICTS = (*CONFIRMED, "uncertain_items", "reviewed_mistakes")
+# Outside the wrong-item partition, because none of these is a wrong item. An
+# unsettled claim, a draft sitting on one, and a mention two confident
+# predictions contradict each other about all block the gate without counting as
+# errors. The first two are pending because no approved policy settles them; the
+# third blocks by the owner's ruling on a contradicted mention. Each is also a
+# review reason, so the queue entry and the published count carry one name.
 PENDING = ("unresolved_mentions", "unresolved_annotations", "contradicted_mentions")
-# Which question an unsettled claim leaves open, for the private review queue.
-OPEN_CLAIMS = {True: "unknown_subject", False: "writer_uncertainty"}
+#: The one claim no approved policy settles, named for the private review queue.
+OPEN_CLAIM = "unknown_subject"
 # What the supplied predictions are. `raw` means the model's own observations,
 # `filtered` means a pass a context or kind filter has already pruned. Only the
 # caller knows which, so it is declared rather than inferred, and a `filtered`
@@ -76,9 +87,11 @@ APPLIED = ("deduplication", "confidence", "conflicts", "occurrence", *FILTERS)
 # that entered the stage with a draft still ahead of them, which is a narrower
 # denominator and is published as such.
 FLOW = ("entered", "left", "removed", "wrong_drafts_prevented", "correct_items_lost")
-# How one observed claim compares with the note, in claims out of `observed`. An
-# absence the note confirms is a correct observation and no draft at all, so it
-# is neither a found item nor a wrong one.
+# How one observed claim compares with the note's **occurrence**, in claims out
+# of `observed`. An absence the note confirms is a correct observation and no
+# draft at all, so it is neither a found item nor a wrong one. `pending` is a
+# mention whose occurrence the note leaves open — a different question from
+# whether the draft decision is settled, which a hedge settles.
 OBSERVED = ("correct_positive", "correct_absence", "wrong_claims", "pending")
 
 
@@ -89,6 +102,7 @@ class Finding:
     note: str
     reason: str
     span: Span
+    revision: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -122,7 +136,11 @@ def _reason(span: Span, index: dict[tuple[int, int], tuple[str, Claim]]) -> str:
     if claim.drafted:
         return "wrong_kinds"  # the right mention under the wrong kind
     if claim.subject != "writer":
-        return "wrong_subjects"  # someone else's item, which the writer never denied
+        return "wrong_subjects"  # nobody's or another person's, which the writer never denied
+    if claim.assertion == "uncertain":
+        # No basis for the draft, so a wrong item, but the note denies nothing,
+        # which is why this reason sits outside `CONFIRMED`.
+        return "uncertain_items"
     return "false_events"  # the writer's own words, labeled as not having reached them
 
 
@@ -154,19 +172,14 @@ def _consequence(
 
 
 def _observed(claim: Prediction, index: dict[tuple[int, int], tuple[str, Claim]]) -> str:
-    """Grade one observation against the note, before any filter has run.
-
-    This is what the model understood, not what it drafted. An absence the note
-    confirms is a correct observation and produces no draft, which is why it can
-    be neither a found item nor a wrong one.
-    """
+    """Grade occurrence before filtering. Ineligibility alone cannot prove a denial."""
     labeled = index.get(claim.span.range)
     if labeled is None:
         return "wrong_claims"  # a mention the note records nowhere
     kind, gold = labeled
-    if gold.drafted is None:
-        return "pending"  # no approved policy settles the claim behind it
-    if kind != claim.span.kind or gold.drafted != claim.had:
+    if gold.occurred is None:
+        return "pending"  # the note settles no occurrence at this mention
+    if kind != claim.span.kind or gold.occurred != claim.had:
         return "wrong_claims"
     return "correct_positive" if claim.had else "correct_absence"
 
@@ -256,7 +269,12 @@ def evaluate(
     stage: str = "filtered",
     cutoff: str | None = None,
     matching: dict[str, object] | None = None,
+    resolutions: Mapping[Finding, str] | None = None,
 ) -> Scores:
+    """Apply private verdicts to unresolved drafts without altering the gold.
+
+    Each key must match an unresolved finding from this run.
+    """
     if not 0 <= threshold <= 1:
         raise RecordError("threshold must be between 0 and 1")
     if stage not in STAGES:
@@ -272,6 +290,9 @@ def evaluate(
         applied = applied[: applied.index(cutoff) + 1]
     if not notes or notes.keys() != predictions.keys():
         raise RecordError("expected matching nonempty note and prediction sets")
+    resolved = dict(resolutions or {})
+    if any(verdict not in VERDICTS for verdict in resolved.values()):
+        raise RecordError("a reviewer's verdict must name a reason they may assign")
 
     counts: Counter[str] = Counter()
     # Stage accounting, keyed `stage.count`, and the observation grades beside it.
@@ -285,11 +306,7 @@ def evaluate(
         # Draft eligibility rather than occurrence. An unsettled claim is neither a
         # recall target nor a negative, and is reported on its own below.
         expected = {span for span, claim in note.events.items() if claim.drafted}
-        unsettled = [
-            (OPEN_CLAIMS[claim.subject == "unknown"], span)
-            for span, claim in note.events.items()
-            if not claim.settled
-        ]
+        unsettled = [(OPEN_CLAIM, span) for span, claim in note.events.items() if not claim.settled]
         # A draft on one of those is pending, not wrong, so it stays out of every
         # wrong-item count and diagnostic and is reported as unresolved instead.
         pending = {span.range for _, span in unsettled}
@@ -334,6 +351,8 @@ def evaluate(
         counts["wrong_items"] += len(errors)
         counts["missed_items"] += len(missed)
         counts["wrong_notes"] += bool(errors)
+        # Every error is a draft, so a wrong note is always one of these.
+        counts["notes_with_drafts"] += bool(drafts)
         # A note holding an open claim is not an exact match either, because it
         # is not yet known what a correct output on it would be.
         counts["exact_notes"] += not errors and not missed and not unsettled and not conflicted
@@ -360,6 +379,8 @@ def evaluate(
         if note.category == "ramble":
             counts["ramble_items"] += len(expected)
             counts["ramble_found"] += len(expected & drafts)
+        # Before the conflict filter a range may still have two competing kinds.
+        at = Counter(s.range for s in errors) if resolved and "conflicts" not in applied else None
         # One entry per error. A suppressed mention is queued under that reason, not twice.
         errs = [(_reason(span, index), span) for span in errors]
         errs += [("suppressed_expected_mentions", span) for span in hidden & expected]
@@ -374,17 +395,34 @@ def evaluate(
         errs += [("contradicted_mentions", span) for span in conflicted.values()]
         errs += unsettled
         counts["unresolved_annotations"] += len(unsettled)
+        if not errs:
+            continue
+        revision = note.revision
         for reason, span in sorted(errs, key=lambda item: _order(item[1])):
-            counts[reason] += 1
-            queue.append(Finding(key, reason, span))
+            finding = Finding(key, reason, span, revision)
+            if reason in UNRESOLVED and finding in resolved:
+                if at is not None and at[span.range] > 1:
+                    raise RecordError("a verdict names a range this run drafted more than once")
+                finding = replace(finding, reason=resolved.pop(finding))
+            counts[finding.reason] += 1
+            queue.append(finding)
 
+    if resolved:
+        # Whatever is still outstanding settled nothing, which would quietly
+        # overstate what was reviewed.
+        raise RecordError("a verdict names no unresolved draft of this run")
     # A dropped malformed prediction is an unexplained output, not a clean miss.
     unresolved = sum(counts[reason] for reason in (*UNRESOLVED, *PENDING)) + dropped
     total = len(notes)
     metrics: Metrics = {
         "notes": total,
+        # Both denominators, so either rate below can be read without
+        # recomputing it. The conditional one is null where nothing was
+        # suggested: abstaining everywhere is not a perfect rate.
+        "notes_with_drafts": counts["notes_with_drafts"],
         "wrong_notes": counts["wrong_notes"],
         "wrong_note_rate": counts["wrong_notes"] / total,
+        "wrong_note_rate_with_drafts": _ratio(counts["wrong_notes"], counts["notes_with_drafts"]),
         "exact_notes": counts["exact_notes"],
         "exact_note_rate": counts["exact_notes"] / total,
         "found": counts["found"],
@@ -396,6 +434,8 @@ def evaluate(
         "missed_items": counts["missed_items"],
         "wrong_items": counts["wrong_items"],
         **{reason: counts[reason] for reason in REASONS},
+        # Summed from the reasons above rather than counted again.
+        "confirmed_false_events": sum(counts[reason] for reason in CONFIRMED),
         **{reason: counts[reason] for reason in PENDING},
         "drafts_on_empty_notes": counts["drafts_on_empty_notes"],
         "suppressed_by_occurrence": counts["suppressed_by_occurrence"],
@@ -407,7 +447,7 @@ def evaluate(
         "gate": "blocked"
         if unresolved
         else "pending_ruling"
-        if counts["false_events"] or counts["wrong_subjects"]
+        if any(counts[reason] for reason in CONFIRMED)
         else "undecided",
     }
     accounting = _accounting(

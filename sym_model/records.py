@@ -10,9 +10,13 @@ import json
 import unicodedata
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from hashlib import sha256
 
 KINDS = frozenset({"symptom", "food", "drink", "medication"})
-SUBJECTS = frozenset({"writer", "other", "unknown"})
+# Whose consumption or body a passage reports. `nobody` reports no one's: an
+# instruction addressed to the model, a quoted command, a code literal or an
+# object. Recording one lets a draft there be proven wrong.
+SUBJECTS = frozenset({"writer", "other", "nobody", "unknown"})
 # Ways an item did not reach the writer. `absent` is the umbrella value, because
 # a v1 negative records no reason, and nothing here guesses which one it meant.
 ABSENCES = frozenset({"absent", "negated", "skipped", "planned", "retracted"})
@@ -53,8 +57,9 @@ class Claim:
     def occurred(self) -> bool | None:
         """Evidence that the event reached the writer, or None where unavailable.
 
-        A hedge leaves it open, and another person's item never settles it for
-        the writer at all.
+        A hedge leaves it open, and an item that was not the writer's never
+        settles it for the writer at all. A hedge is never reported as a denial,
+        here or downstream: absent evidence keeps its own value.
         """
         if self.subject != "writer" or self.assertion == "uncertain":
             return None
@@ -64,21 +69,20 @@ class Claim:
     def settled(self) -> bool:
         """Whether the draft decision follows from this claim at all.
 
-        A hedge about someone else's item is still decisive, because it was not
-        the writer's either way. Only the writer's own hedge, or a subject the
-        annotator could not identify, leaves the decision open.
+        Only a subject the annotator could not identify leaves it open. Under
+        [policy 2.0.0](../docs/annotation.md#uncertainty) a writer who cannot say
+        whether an event happened has given no basis for a suggestion, which
+        decides the draft without deciding the occurrence.
         """
-        return self.subject != "unknown" and (
-            self.subject != "writer" or self.assertion != "uncertain"
-        )
+        return self.subject != "unknown"
 
     @property
     def drafted(self) -> bool | None:
         """Draft eligibility, a separate policy over the same claim.
 
-        None is pending rather than no. No approved policy covers an unsettled
-        claim, and a scorer that blocks the gate over one is being conservative
-        rather than ruling on it.
+        None is pending rather than no, and only an unknown subject produces it.
+        No approved policy covers that claim, and a scorer that blocks the gate
+        over one is being conservative rather than ruling on it.
         """
         return None if not self.settled else self.occurred is True
 
@@ -95,16 +99,10 @@ class Note:
     events: dict[Span, Claim]
 
     @property
-    def mentions(self) -> dict[Span, bool]:
-        """The occurrence view both model families project from.
-
-        A claim the note leaves unavailable is missing from it rather than
-        converted to a positive or a negative, and `unexpressible` reports the
-        loss that costs each model family.
-        """
-        return {
-            span: had for span, claim in self.events.items() if (had := claim.occurred) is not None
-        }
+    def revision(self) -> bytes:
+        """Bind a private verdict to this text and gold, independent of span order."""
+        claims = sorted((s.range, s.kind, c.subject, c.assertion) for s, c in self.events.items())
+        return sha256(json.dumps((self.category, self.text, claims)).encode()).digest()
 
 
 def overlapping(mention: tuple[int, int], ranges: Iterable[tuple[int, int]]) -> bool:

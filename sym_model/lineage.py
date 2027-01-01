@@ -43,7 +43,10 @@ from .rules import (
 # field version 4 reported keeps its name and its meaning. A schema 4 record is
 # still readable as itself, but comparing one directly needs its inputs rescored
 # here.
-SCHEMA_VERSION = 5
+# Schema 6 adds policy 2.0.0 error reasons, reviewed outcomes, confirmed
+# false events and the wrong-note rate among notes with drafts. Rescore
+# older inputs before comparing runs, even with an unchanged checkpoint.
+SCHEMA_VERSION = 6
 MODES = ("exploratory", "decision")
 # The primary seed comes from the lock. The two finalist replicates are fixed by
 # the experiment matrix, before any score, and are declared here rather than in

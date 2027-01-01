@@ -16,7 +16,7 @@ negated and ignored items. Gold mentions must have disjoint spans.
 | `kind` | `symptom`, `food`, `drink` or `medication` |
 | `start`, `end` | Zero-based Python string indices. The end is exclusive. |
 | `had` | Boolean, or `null` where unavailable. True when the event happened to the writer. Required on a prediction, and on a note row carrying no `assertion`. |
-| `subject` | Notes only, optional. `writer` (the default), `other` or `unknown`. |
+| `subject` | Notes only, optional. `writer` (the default), `other`, `nobody` or `unknown`. |
 | `assertion` | Notes only, optional. `affirmed`, `absent`, `negated`, `skipped`, `planned`, `retracted` or `uncertain`. |
 | `score` | Predictions only. A finite number from 0 through 1. |
 
@@ -68,10 +68,8 @@ and counted. Investigate any drops before relying on a report.
 
    Withholding the draft, flagging the conflict for private review and blocking
    selection is the **owner's approved rule**, recorded in
-   [the evidence log](evidence.md#decision-log). The approval covers a
-   contradicted mention and nothing else: it settles neither the accuracy
-   targets nor whether a proven false event blocks selection, both of which stay
-   open. The rule is applied in this one place so that merged window hits and
+   [the evidence log](evidence.md#decision-log). Applying it at this
+   stage ensures that merged window hits and
    directly supplied predictions yield the same drafts, misses and review
    reasons for the same evidence.
    [`merge()`](tokenization.md#mapping-back-and-removing-duplicates) therefore
@@ -79,9 +77,14 @@ and counted. Investigate any drops before relying on a report.
 2. Match positives by exact kind and offsets within a note. A wrong kind
    adds one wrong item and misses the expected item. An omission alone
    reduces recall without adding a wrong draft.
-3. Divide notes with at least one wrong draft by all notes. Compute recall
-   from totals across mentions, then repeat on the ramble slice. Undefined
-   recall is JSON `null`. Keep the supporting counts beside each ratio.
+3. Divide notes with at least one wrong draft by all notes, and again by the
+   notes that received any draft at all. Report `notes`, `notes_with_drafts` and
+   `wrong_notes` beside both rates. The rate over all notes is the one the
+   selection ceiling uses; the conditional rate says how often a note that got a
+   suggestion got something wrong, and is JSON `null` on a run that suggested
+   nothing, because abstaining everywhere must not read as a perfect rate.
+   Compute recall from totals across mentions, then repeat on the ramble slice.
+   Undefined recall is JSON `null`. Keep the supporting counts beside each ratio.
 4. Count drafts on notes with zero positives, whole-note exact matches and
    predictions the occurrence flag suppressed, separating those that sit on an
    expected mention. Three outcomes stay distinct and are never folded
@@ -100,35 +103,36 @@ and counted. Investigate any drops before relying on a report.
    filter had already removed. See [stage accounting](#stage-accounting).
 5. Classify every wrong item into exactly one reason. Exact boundaries on a
    labeled negative mention of the writer's own count toward `false_events`,
-   even when the kind differs. Exact boundaries on another person's item count
-   toward `wrong_subjects`. A wrong kind on an otherwise correct positive
-   counts toward `wrong_kinds`. Partial overlap or containment needs review
-   under `unresolved_overlaps`. A draft touching no label counts toward
-   `unresolved_unlabeled`. Reject overlapping gold before scoring. Those five
+   even when the kind differs. Exact boundaries on an item that was another
+   person's or nobody's count toward `wrong_subjects`. Exact boundaries on a
+   mention the writer hedged count toward `uncertain_items`. A wrong kind on an
+   otherwise correct positive counts toward `wrong_kinds`. Partial overlap or
+   containment needs review under `unresolved_overlaps`. A draft touching no
+   label counts toward `unresolved_unlabeled`. A draft a reviewer examined and
+   ruled a plain mistake, with no gold label missing, counts toward
+   `reviewed_mistakes`. Reject overlapping gold before scoring. Those seven
    reasons are the partition, and they sum to `wrong_items`.
 
-   A mention whose claim the policy has not settled — the writer's own hedge,
-   or a subject the annotator could not identify — is counted per mention under
-   `unresolved_annotations` and queued under `writer_uncertainty` or
-   `unknown_subject`. It is **not** a recall target and **not** a negative. A
-   draft at its boundaries counts toward `unresolved_mentions` and stays out of
-   `wrong_items`, `wrong_notes`, `drafts_on_empty_notes` and every stage's
-   wrong-draft count, and a note holding one is not an exact match. The pending
-   decision stays pending, and blocking the gate is a conservative computation
-   rather than a ruling.
+   `confirmed_false_events` sums only `false_events` and `wrong_subjects`,
+   including [reviewed outcomes](annotation.md#adjudicating-an-unresolved-draft).
+   [Issue 17](https://github.com/Rhovian/sym-model/issues/17) allows zero.
+   Key each private verdict in `resolutions` by the unresolved `Finding`
+   from the original run. Its in-memory revision digest binds the verdict
+   to the exact text, category and gold claims regardless of span order.
+   A change requires fresh review. The `--review` export omits this digest.
+   Keep verdicts outside the checkout. Each reclassifies one wrong item.
+   [Writer uncertainty](annotation.md#uncertainty) alone never confirms a
+   false event. Abstaining there can still yield an exact note.
 
-   `unresolved_mentions`, `unresolved_annotations` and `contradicted_mentions`
-   are therefore **outside** the wrong-item partition and are reported beside it
-   rather than within it. All three still count toward `unresolved` and so
-   toward a blocked gate, but for different reasons: the first two because the
-   annotation decision behind them is open, the third because the owner ruled
-   that a contradicted mention blocks selection. A draft on an unsettled
-   mention is pending rather than wrong, so adding it to a reason total would
-   contradict the sum above. A
-   withheld mention produced no draft at all, so it can be no wrong item; where
-   it sits on an expected mention it still reduces recall, and `missed_items`
-   counts it, but the queue names it once under the conflict that withheld it
-   rather than twice.
+   An unknown subject adds one `unresolved_annotations` per mention and a
+   private `unknown_subject` entry. It supplies neither a recall target nor
+   a negative and prevents an exact note. A draft at that range adds one
+   `unresolved_mentions`. Exclude it from `wrong_items`, `wrong_notes`,
+   `drafts_on_empty_notes` and each stage's wrong-draft count.
+
+   Both pending counts and `contradicted_mentions` contribute to `unresolved`
+   outside the wrong-item partition. Withholding a conflicting prediction
+   on a recall target still increments `missed_items`.
 6. Queue every error once for private review: wrong items by reason, missed
    mentions, suppressed expected mentions, and contradicted mentions, each under
    that reason rather than twice. A contradicted mention is queued once under
@@ -137,13 +141,11 @@ and counted. Investigate any drops before relying on a report.
    The queue names notes and offsets, so keep it out of public reports
    and out of the checkout. Publish its size only.
 7. Report `gate` as `blocked` while any unresolved reason, unsettled
-   annotation, contradicted mention or discarded malformed prediction remains,
-   and as
-   `pending_ruling` when the run is otherwise clean but holds a proven wrong
-   draft on the writer's own absence or another person's item. A clean run is
-   `undecided`.
-   The scorer never reports a pass: accuracy targets need owner approval, and
-   whether a proven false event blocks selection is an open owner decision.
+   annotation, contradicted mention or discarded malformed prediction remains.
+   Otherwise a confirmed false event yields `pending_ruling`, and all other
+   runs yield `undecided`. These labels describe the scorer's review state.
+   Selection applies the [approved accuracy limits](https://github.com/Rhovian/sym-model/issues/17)
+   separately. No scorer status establishes eligibility.
 
 ## Stage accounting
 
@@ -381,7 +383,7 @@ uv run --locked python -m sym_model evaluate examples/notes.jsonl examples/predi
 ```
 
 This creates `runs/demo-070.json` exclusively. Pick a new name to repeat it.
-The report is `schema_version` 5 and includes aggregate counts with their
+The report is `schema_version` 6 and includes aggregate counts with their
 numerators and denominators, wrong items by reason, the review queue size,
 the gate, timestamp, platform, Python version, project seed, threshold,
 candidate revision and SHA-256 values of both inputs and lockfiles. Add
@@ -538,23 +540,24 @@ different predictions, a threshold the filters never used or a rule digest from
 another policy version is a conflict, not a pass. `export` and `quantization`
 are required for a converted build.
 
-## Schema 5 and earlier records
+## Schema 6 and earlier records
 
-Schema 5 replaces the `unfiltered_found`, `unfiltered_recall`,
+Schema 6 applies [annotation policy 2.0.0](annotation.md#compatibility-and-migration).
+It adds reasons for uncertain items and reviewed mistakes, a total for
+confirmed false events, the number of notes receiving a draft and the
+wrong-note rate among those notes. Rescore older inputs after reviewing
+their labels. Identical predictions can now yield different counts.
+
+Schema 5 replaced the `unfiltered_found`, `unfiltered_recall`,
 `unfiltered_wrong_items` and `unfiltered_wrong_notes` metrics with the
-`accounting` block, splits `--stage` into a prediction stage, a `--build` and a
-run type, and adds the `rules.*` identities the scorer computes for the steps a
+`accounting` block, split `--stage` into a prediction stage, a `--build` and a
+run type, and added the `rules.*` identities the scorer computes for the steps a
 run executed here, beside the `filters.context` and `filters.kinds` an already
-filtered pass still declares. On unchanged inputs, `--stage filtered` (the
-default) preserves final draft results. Raw runs now execute the context
-and kind filters, which can change the drafts and scores.
+filtered pass still declares.
 
-A saved schema 4 record stays readable as itself and names its own version.
-`python -m sym_model lineage` refuses a pair unless both are schema 5, with
-`rescore both runs`, rather than comparing fields that no longer mean the same
-thing. Re-score the inputs at this revision to compare directly. The rule
-digests moved in any case, so a cross-version comparison could not have reported
-`reproduced`. When updating a sidecar, set `filters.post_processing` to
+`python -m sym_model lineage` requires both records to use schema 6.
+Read older records with their original checkout. When updating an older
+sidecar, set `filters.post_processing` to
 `["confidence", "conflicts", "occurrence"]` and declare the build separately
 as `native`, `onnx-fp32` or `onnx-int8`. Keep upstream filter digests only
 for prefiltered predictions. For raw runs, use the local rule digests listed

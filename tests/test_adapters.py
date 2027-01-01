@@ -5,6 +5,7 @@ import unittest
 from importlib.util import find_spec
 from typing import Any
 
+from sym_model import projections
 from sym_model.adapters import (
     DESCRIPTIONS,
     MAX_DESCRIPTION,
@@ -17,8 +18,8 @@ from sym_model.adapters import (
     tagger_drafts,
     tagger_representation,
 )
-from sym_model.projections import ORDERED_KINDS, TAGGER_LABELS
-from sym_model.records import Prediction, Span, read_notes
+from sym_model.projections import ORDERED_KINDS, TAGGER_LABELS, PendingDraft
+from sym_model.records import AFFIRMED, Claim, Note, Prediction, RecordError, Span, read_notes
 from sym_model.tokenization import FIXTURE, ROOT, fixture
 from sym_model.windows import Window
 
@@ -184,37 +185,43 @@ class SpanFamilyTest(FixtureCases):
 
 
 class RepresentationTest(unittest.TestCase):
-    """Every accepted annotation, against boundaries this test supplies itself.
-
-    The pinned assets are exercised by the opt-in case below. Here the callbacks
-    are chosen to make each loss reason fire, because a run that reported zero
-    of all of them would be no evidence that any of them can.
-    """
+    """Exercise each loss reason with controlled token and word boundaries."""
 
     def setUp(self) -> None:
         self.accepted = read_notes((ROOT / "examples/policy.jsonl").read_bytes())
-        self.claims = read_notes((ROOT / "examples/events.jsonl").read_bytes())
 
     def test_the_reasons_partition_every_mention(self) -> None:
-        for name, notes in (("policy", self.accepted), ("events", self.claims)):
-            for found in (
-                tagger_representation(notes, spaced),
-                span_representation(notes, words, 8),
-            ):
-                with self.subTest(set=name, family=found.decoded is not None):
+        claims = read_notes((ROOT / "examples/events.jsonl").read_bytes())
+        for name, notes in (("policy", self.accepted), ("events", claims)):
+            tagged = tagger_representation(notes, spaced)
+            spanned = span_representation(notes, words, 8)
+            tag_losses = sum(len(projections.tagger_targets(n).lost) for n in notes.values())
+            span_losses = sum(len(projections.span_targets(n).lost) for n in notes.values())
+            self.assertEqual((tagged.policy, spanned.policy), (tag_losses, span_losses))
+            for found in (tagged, spanned):
+                with self.subTest(set=name, tagger=found.decoded is not None):
+                    self.assertEqual(found.refused, 0)
                     self.assertEqual(
                         found.representable + found.policy + found.boundary + found.width,
                         found.mentions,
                     )
 
-    def test_a_refused_note_loses_every_mention_in_it(self) -> None:
-        # Two of the claim notes hold an unavailable occurrence, so the 17
-        # labels refuse those notes whole: three mentions, not the one or two
-        # that carry the hedge. The span family refuses no note and drops the
-        # claims one at a time instead.
-        tagged = tagger_representation(self.claims, spaced)
-        self.assertEqual((tagged.refused, tagged.policy), (2, 3))
-        self.assertEqual(span_representation(self.claims, words, 8).refused, 0)
+    def test_only_a_pending_claim_costs_a_whole_note(self) -> None:
+        note = self.accepted["pair-negation"]
+        pending = {
+            "n": Note(note.category, note.text, dict.fromkeys(note.events, Claim("unknown")))
+        }
+        refused = tagger_representation(pending, spaced)
+        self.assertEqual((refused.refused, refused.policy), (1, len(note.events)))
+
+    def test_unrepresentable_gold_is_not_absorbed_as_a_policy_loss(self) -> None:
+        nested = {Span("drink", 0, 9): Claim("unknown"), Span("drink", 6, 9): AFFIRMED}
+        invalid = {"n": Note("mixed", "Green tea.", nested)}
+        with self.assertRaisesRegex(RecordError, "overlapping mention") as caught:
+            tagger_representation(invalid, spaced)
+        self.assertNotIsInstance(caught.exception, PendingDraft)
+        with self.assertRaisesRegex(RecordError, "overlapping mention"):
+            span_representation(invalid, words, 8)
 
     def test_a_repeated_pair_decodes_to_both_opposite_ranges(self) -> None:
         # One phrase, two occurrences, opposite claims. Projecting gold onto

@@ -1,5 +1,6 @@
 import unittest
 
+from sym_model.records import Prediction, Span
 from sym_model.rules import LEXICON, context, kinds, observe
 
 #: One invented note per rule, with the mentions that survive both rule stages
@@ -29,10 +30,30 @@ CASES: tuple[tuple[str, str, tuple[str, ...], int], ...] = (
     # Longest match wins, so the `ache` inside `headache` is not a second
     # mention, and a term with two kinds is abstained on rather than guessed.
     ("the longest match wins", "A headache, then ginger.", ("symptom headache",), 1),
+    # Issue 24 tracks the wrong draft on uncertain consumption.
+    (
+        "a hedge is no absence cue, so the rules keep it",
+        "Can't remember if I had tea.",
+        ("drink tea",),
+        0,
+    ),
 )
 
 
 class RulesTest(unittest.TestCase):
+    def test_the_guide_symptom_examples_survive_the_real_context_rules(self) -> None:
+        # Supply the prediction because the lexicon lacks `shaky`. Only the last
+        # case puts the hedge and symptom in the same clause.
+        for text, at, kept in (
+            ("Felt a bit shaky, I think.", (11, 16), True),
+            ("Worried I'll get shaky tomorrow.", (17, 22), False),
+            ("I think I felt shaky.", (15, 20), True),
+        ):
+            claim = Prediction(Span("symptom", *at), True, 0.9)
+            with self.subTest(text[:12]):
+                self.assertEqual(text[at[0] : at[1]].lower(), "shaky")
+                self.assertEqual(context(text, [claim]), [claim] if kept else [])
+
     def test_the_matcher_and_rules_draft_only_what_the_note_supports(self) -> None:
         for name, text, expected, abstentions in CASES:
             with self.subTest(name):

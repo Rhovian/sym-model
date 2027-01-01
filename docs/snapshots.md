@@ -244,15 +244,14 @@ agreed digests beside the resolution, so a resolution can never replace what it
 resolved. The resolution's `agreed_sha256` must equal the review's agreed
 outcome, which is the digest of exactly the mentions it may not touch.
 
-Annotation policy 1.1.0 digests the **claim**, meaning the subject and the
-assertion, rather than the derived occurrence flag, so two passes differing only
-in why an item was absent can no longer share an outcome. An outcome digest over
-any mention at all changes, while one over an empty set of mentions stays as it
-was and is therefore no evidence that a recorded report is current. A report or
-resolution carrying the older `policy_version` is refused outright. Recompute a
-review, a resolution and any manifest from the split and the passes they were
-built from, because a frozen `agreed_outcome` from before this change cannot be
-matched against a recomputation.
+Since policy 1.1.0 the digest covers subject and assertion. Two passes
+that disagree about why an item was absent therefore have distinct outcomes.
+Policy 2.0.0 keeps that digest format. Unchanged 1.1.0 labels on the same
+notes produce the same outcome digest because it excludes the policy version.
+The reader separately checks `policy_version` and rejects earlier review
+reports and resolutions even when the digest matches. Review the labels
+under the current guide and regenerate the report, any resolution and the
+manifest from the split and current passes.
 
 ## Freezing
 

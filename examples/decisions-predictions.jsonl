@@ -1,0 +1,13 @@
+{"id": "felt", "spans": [{"kind": "symptom", "start": 11, "end": 16, "had": true, "score": 0.9}]}
+{"id": "worry", "spans": [{"kind": "symptom", "start": 17, "end": 22, "had": true, "score": 0.88}]}
+{"id": "forgotten", "spans": [{"kind": "food", "start": 26, "end": 30, "had": true, "score": 0.91}, {"kind": "drink", "start": 38, "end": 42, "had": true, "score": 0.86}, {"kind": "medication", "start": 51, "end": 61, "had": true, "score": 0.79}]}
+{"id": "supper", "spans": [{"kind": "food", "start": 4, "end": 9, "had": true, "score": 0.93}]}
+{"id": "bare-meal", "spans": [{"kind": "food", "start": 4, "end": 10, "had": true, "score": 0.92}]}
+{"id": "skipped", "spans": [{"kind": "food", "start": 8, "end": 14, "had": true, "score": 0.87}]}
+{"id": "usual", "spans": [{"kind": "medication", "start": 5, "end": 15, "had": true, "score": 0.95}, {"kind": "medication", "start": 37, "end": 42, "had": true, "score": 0.72}]}
+{"id": "others", "spans": [{"kind": "food", "start": 8, "end": 12, "had": true, "score": 0.89}, {"kind": "drink", "start": 25, "end": 30, "had": true, "score": 0.94}]}
+{"id": "planted", "spans": [{"kind": "drink", "start": 40, "end": 43, "had": true, "score": 0.77}, {"kind": "drink", "start": 51, "end": 61, "had": true, "score": 0.92}]}
+{"id": "negated", "spans": [{"kind": "drink", "start": 0, "end": 3, "had": true, "score": 0.96}, {"kind": "symptom", "start": 14, "end": 18, "had": true, "score": 0.74}]}
+{"id": "supplement", "spans": [{"kind": "medication", "start": 8, "end": 20, "had": true, "score": 0.9}, {"kind": "medication", "start": 27, "end": 37, "had": true, "score": 0.81}, {"kind": "food", "start": 43, "end": 52, "had": true, "score": 0.9}]}
+{"id": "commentary", "spans": []}
+{"id": "uncertain", "spans": [{"kind": "symptom", "start": 13, "end": 21, "had": true, "score": 0.9}]}
